@@ -169,5 +169,12 @@ if res.stderr:
     print(res.stderr)
 
 print("\n[+] Pi 5 核心系統更新部署完成！")
-print("    若需同步更新安全帽 Pi Zero HUD 顯示模組，請執行：")
-print("    python deploy_to_pizero.py 192.168.4.60\n")
+print("\n[*] 正在自動接續同步安全帽 Pi Zero 2W HUD 顯示節點...")
+pizero_res = subprocess.run([sys.executable, "deploy_to_pizero.py"])
+if pizero_res.returncode != 0:
+    print("[*] 嘗試透過 Pi 5 中繼自動推播至安全帽 Pi Zero 2W...")
+    subprocess.run(
+        ["ssh", "-o", "StrictHostKeyChecking=no", f"{USER}@{connected_ip}",
+         f"cd {TARGET_DIR} && python3 deploy_to_pizero.py"]
+    )
+print("\n[+] Pi 5 與 Pi Zero 2W 雙節點同步程序已執行完畢！\n")

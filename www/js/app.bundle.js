@@ -901,7 +901,7 @@
         const [showConsole, setShowConsole] = useState(false);
         const [systemLogs, setSystemLogs] = useState([]);
         const [notifications, setNotifications] = useState([]);
-        const [hudConfig, setHudConfig] = useState({ speed: true, camera: true, nav: true, time: true, brightness: 200, mirror: true, flip_v: false, oled_model: "SSD1306" });
+        const [hudConfig, setHudConfig] = useState({ speed: true, camera: true, nav: true, time: true, brightness: 200, mirror: true, flip_v: false, oled_model: "SH1106" });
         const [statsTab, setStatsTab] = useState("safety_overview");
         const [roadWeather, setRoadWeather] = useState({
           temp: 24,
@@ -2303,22 +2303,22 @@ ${message}`);
               className: `px-4 py-2.5 rounded-xl text-xs font-black tracking-wider transition-all duration-200 active:scale-95 whitespace-nowrap ${isExhibitionMode ? "bg-amber-500 text-slate-950 shadow-md shadow-amber-500/30" : "bg-slate-700 hover:bg-slate-600 text-white"}`
             },
             isExhibitionMode ? "\u904B\u884C\u4E2D (\u9EDE\u64CA\u95DC\u9589)" : "\u555F\u52D5\u5C55\u793A"
-          ))), /* @__PURE__ */ React.createElement("div", { className: "bg-slate-800 rounded-xl p-4 border border-slate-700" }, /* @__PURE__ */ React.createElement("h3", { className: "text-cyan-400 text-sm font-bold mb-3 uppercase tracking-wider flex items-center justify-between" }, /* @__PURE__ */ React.createElement("span", { className: "flex items-center gap-2" }, /* @__PURE__ */ React.createElement(Icon, { name: "monitor", size: 16 }), " OLED \u87A2\u5E55\u898F\u683C\u5207\u63DB"), /* @__PURE__ */ React.createElement("span", { className: "text-[11px] font-mono text-cyan-300" }, "\u76EE\u524D\uFF1A", hudConfig.oled_model || "SSD1306")), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-2 gap-3" }, /* @__PURE__ */ React.createElement(
-            "button",
-            {
-              onClick: () => updateHudConfig({ oled_model: "SSD1306" }),
-              className: `p-3 rounded-xl border text-left transition-all active:scale-95 ${!hudConfig.oled_model || hudConfig.oled_model === "SSD1306" ? "bg-cyan-950/60 border-cyan-500 text-cyan-300 shadow-md shadow-cyan-900/20" : "bg-slate-900/60 border-slate-700 text-slate-400 hover:border-slate-600"}`
-            },
-            /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between" }, /* @__PURE__ */ React.createElement("span", { className: "text-xs font-bold" }, "0.96 \u540B SSD1306"), (!hudConfig.oled_model || hudConfig.oled_model === "SSD1306") && /* @__PURE__ */ React.createElement(Icon, { name: "check", size: 14, className: "text-cyan-400" })),
-            /* @__PURE__ */ React.createElement("div", { className: "text-[10px] text-slate-400 mt-1" }, "\u76EE\u524D\u6E2C\u8A66\u898F\u683C (128x64 \u9EDE\u9663)")
-          ), /* @__PURE__ */ React.createElement(
+          ))), /* @__PURE__ */ React.createElement("div", { className: "bg-slate-800 rounded-xl p-4 border border-slate-700" }, /* @__PURE__ */ React.createElement("h3", { className: "text-cyan-400 text-sm font-bold mb-3 uppercase tracking-wider flex items-center justify-between" }, /* @__PURE__ */ React.createElement("span", { className: "flex items-center gap-2" }, /* @__PURE__ */ React.createElement(Icon, { name: "monitor", size: 16 }), " OLED \u87A2\u5E55\u898F\u683C\u5207\u63DB"), /* @__PURE__ */ React.createElement("span", { className: "text-[11px] font-mono text-cyan-300" }, "\u76EE\u524D\uFF1A", hudConfig.oled_model || "SH1106")), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-2 gap-3" }, /* @__PURE__ */ React.createElement(
             "button",
             {
               onClick: () => updateHudConfig({ oled_model: "SH1106" }),
-              className: `p-3 rounded-xl border text-left transition-all active:scale-95 ${hudConfig.oled_model === "SH1106" ? "bg-cyan-950/60 border-cyan-500 text-cyan-300 shadow-md shadow-cyan-900/20" : "bg-slate-900/60 border-slate-700 text-slate-400 hover:border-slate-600"}`
+              className: `p-3 rounded-xl border text-left transition-all active:scale-95 ${!hudConfig.oled_model || hudConfig.oled_model === "SH1106" ? "bg-cyan-950/60 border-cyan-500 text-cyan-300 shadow-md shadow-cyan-900/20" : "bg-slate-900/60 border-slate-700 text-slate-400 hover:border-slate-600"}`
             },
-            /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between" }, /* @__PURE__ */ React.createElement("span", { className: "text-xs font-bold" }, "1.3 \u540B SH1106"), hudConfig.oled_model === "SH1106" && /* @__PURE__ */ React.createElement(Icon, { name: "check", size: 14, className: "text-cyan-400" })),
-            /* @__PURE__ */ React.createElement("div", { className: "text-[10px] text-slate-400 mt-1" }, "\u65D7\u8266\u5230\u8CA8\u898F\u683C (132x64 \u5BEC\u8996\u89D2)")
+            /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between" }, /* @__PURE__ */ React.createElement("span", { className: "text-xs font-bold" }, "1.3 \u540B SH1106 (\u9810\u8A2D)"), (!hudConfig.oled_model || hudConfig.oled_model === "SH1106") && /* @__PURE__ */ React.createElement(Icon, { name: "check", size: 14, className: "text-cyan-400" })),
+            /* @__PURE__ */ React.createElement("div", { className: "text-[10px] text-slate-400 mt-1" }, "\u65D7\u8266\u6A19\u6E96\u898F\u683C (132x64 \u5BEC\u8996\u89D2)")
+          ), /* @__PURE__ */ React.createElement(
+            "button",
+            {
+              onClick: () => updateHudConfig({ oled_model: "SSD1306" }),
+              className: `p-3 rounded-xl border text-left transition-all active:scale-95 ${hudConfig.oled_model === "SSD1306" ? "bg-cyan-950/60 border-cyan-500 text-cyan-300 shadow-md shadow-cyan-900/20" : "bg-slate-900/60 border-slate-700 text-slate-400 hover:border-slate-600"}`
+            },
+            /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between" }, /* @__PURE__ */ React.createElement("span", { className: "text-xs font-bold" }, "0.96 \u540B SSD1306"), hudConfig.oled_model === "SSD1306" && /* @__PURE__ */ React.createElement(Icon, { name: "check", size: 14, className: "text-cyan-400" })),
+            /* @__PURE__ */ React.createElement("div", { className: "text-[10px] text-slate-400 mt-1" }, "\u5099\u7528\u5C0F\u578B\u898F\u683C (128x64 \u9EDE\u9663)")
           ))), /* @__PURE__ */ React.createElement("div", { className: "bg-slate-800 rounded-xl p-4 border border-slate-700" }, /* @__PURE__ */ React.createElement("h3", { className: "text-cyan-400 text-sm font-bold mb-3 uppercase tracking-wider flex items-center justify-between" }, /* @__PURE__ */ React.createElement("span", { className: "flex items-center gap-2" }, /* @__PURE__ */ React.createElement(Icon, { name: "eye", size: 16 }), " \u5149\u5B78\u93E1\u7247\u53CD\u5C04\u6821\u6B63"), /* @__PURE__ */ React.createElement("span", { className: `text-[10px] px-2 py-0.5 rounded-full font-mono font-bold ${hudConfig.mirror !== false ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40" : "bg-slate-700 text-slate-400"}` }, hudConfig.mirror !== false ? "\u{1FA9E} \u93E1\u50CF\u6A21\u5F0F (\u53CD\u5C04\u53EF\u8B80)" : "\u76F4\u8996\u6A21\u5F0F")), /* @__PURE__ */ React.createElement("div", { className: "space-y-3" }, /* @__PURE__ */ React.createElement("div", { className: "flex justify-between items-center py-2 border-b border-slate-700/50" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "text-white text-sm font-bold" }, "\u6C34\u5E73\u5149\u5B78\u93E1\u50CF (Visor Mirror)"), /* @__PURE__ */ React.createElement("div", { className: "text-slate-400 text-[11px]" }, "\u5DE6\u53F3\u6C34\u5E73\u53CD\u8F49\uFF0C\u7D93\u5B89\u5168\u5E3D\u93E1\u7247/\u83F1\u93E1\u53CD\u5C04\u5F8C\u9084\u539F\u70BA\u6B63\u5411\u6587\u5B57")), /* @__PURE__ */ React.createElement(
             "div",
             {

@@ -98,14 +98,14 @@ class HudClient:
         self.last_brightness = 200
 
         # OLED device instance and model preference
-        # Defaults to SSD1306 for the currently connected 0.96" OLED (can switch to SH1106 via env/args/config)
-        env_model = os.environ.get("OLED_MODEL", "SSD1306").strip().upper()
+        # Defaults to SH1106 for the 1.3" OLED (can switch to SSD1306 via env/args/config)
+        env_model = os.environ.get("OLED_MODEL", "SH1106").strip().upper()
         if model:
             self.preferred_model = model.upper()
         elif env_model in ("SSD1306", "SH1106"):
             self.preferred_model = env_model
         else:
-            self.preferred_model = "SSD1306"
+            self.preferred_model = "SH1106"
 
         self.device = None
         self.device_model = "UNKNOWN"

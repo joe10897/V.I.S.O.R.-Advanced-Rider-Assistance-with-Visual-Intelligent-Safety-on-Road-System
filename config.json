@@ -46,6 +46,6 @@
     "brightness": 128,
     "mirror": true,
     "flip_v": false,
-    "oled_model": "SSD1306"
+    "oled_model": "SH1106"
   }
 }
