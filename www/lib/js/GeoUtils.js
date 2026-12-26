@@ -24,7 +24,7 @@ const GeoUtils = {
         const Δλ = GeoUtils.toRad(lon2 - lon1);
 
         const y = Math.sin(Δλ) * Math.cos(φ2);
-        const x = Math.cos(φ1) * Math.sin(φ2) - Math.cos(φ1) * Math.sin(φ2) * Math.cos(Δλ);
+        const x = Math.cos(φ1) * Math.sin(φ2) - Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δλ);
         const θ = Math.atan2(y, x);
         return (θ * 180 / Math.PI + 360) % 360;
     },
@@ -32,7 +32,7 @@ const GeoUtils = {
     // 3. 計算兩個角度之間的最小絕對夾角 (0°~180°)
     normalizeAngleDiff: (angle1, angle2) => {
         if (angle1 === null || angle2 === null || isNaN(angle1) || isNaN(angle2)) return 0;
-        return Math.abs((angle1 - angle2 + 180) % 360 - 180);
+        return Math.abs(((((angle1 - angle2) % 360) + 540) % 360) - 180);
     },
 
     // 4. 方向吻合度判定 (支援雙向 ALL 與指定角度容許差，預設寬容度 75 度，未校準時全放行)

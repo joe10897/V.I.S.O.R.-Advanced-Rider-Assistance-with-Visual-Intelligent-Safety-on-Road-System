@@ -57,7 +57,10 @@
         async function requestJson(path, init) {
             var headers = Object.assign({ 'Content-Type': 'application/json' }, (init && init.headers) || {});
             var stored = getStoredSession();
-            if (stored && stored.access_token && !headers.Authorization) {
+            var hasAuthHeader = Object.keys(headers).some(function (k) {
+                return k.toLowerCase() === 'authorization' && headers[k] !== undefined && headers[k] !== null && headers[k] !== '';
+            });
+            if (stored && stored.access_token && !hasAuthHeader) {
                 headers.Authorization = 'Bearer ' + stored.access_token;
             }
             var res = await fetchImpl(baseUrl + path, Object.assign({}, init, { headers: headers }));
@@ -101,10 +104,15 @@
             },
 
             onAuthStateChange: function (callback) {
+                var unsubscribed = false;
+                var initTimer = null;
                 if (typeof callback === 'function') {
                     listeners.push(callback);
-                    setTimeout(async function () {
+                    initTimer = setTimeout(async function () {
+                        initTimer = null;
+                        if (unsubscribed) return;
                         var res = await auth.getSession();
+                        if (unsubscribed) return;
                         callback('INITIAL_SESSION', res.data.session);
                     }, 0);
                 }
@@ -112,6 +120,11 @@
                     data: {
                         subscription: {
                             unsubscribe: function () {
+                                unsubscribed = true;
+                                if (initTimer !== null) {
+                                    clearTimeout(initTimer);
+                                    initTimer = null;
+                                }
                                 listeners = listeners.filter(function (fn) { return fn !== callback; });
                             }
                         }
@@ -165,10 +178,16 @@
                             error: normalizeError(res.json && res.json.error, 'Signup failed')
                         };
                     }
+                    var session = res.json.data && res.json.data.session;
+                    var user = res.json.data && res.json.data.user;
+                    if (session && user) {
+                        setStoredSession(session);
+                        emitAuthEvent('SIGNED_IN', session);
+                    }
                     return {
                         data: {
-                            user: (res.json.data && res.json.data.user) || null,
-                            session: (res.json.data && res.json.data.session) || null
+                            user: user || null,
+                            session: session || null
                         },
                         error: null
                     };
@@ -355,27 +374,37 @@
                 }
 
                 if (prevMap !== null) {
+                    var wantedEvent = String(sub.event || '*').toUpperCase();
+                    var eventMatches = function (evType) {
+                        return wantedEvent === '*' || wantedEvent === evType;
+                    };
                     var keys = Object.keys(nextMap);
                     for (var k = 0; k < keys.length; k++) {
                         var idKey = keys[k];
                         var curRow = nextMap[idKey];
                         var oldRow = prevMap[idKey];
                         if (!oldRow) {
-                            sub.callback({ eventType: 'INSERT', new: curRow, old: {} });
+                            if (eventMatches('INSERT')) {
+                                sub.callback({ eventType: 'INSERT', new: curRow, old: {} });
+                            }
                         } else if (
                             oldRow.status !== curRow.status ||
                             oldRow.contact_name !== curRow.contact_name ||
                             oldRow.line_user_id !== curRow.line_user_id ||
                             oldRow.verification_code !== curRow.verification_code
                         ) {
-                            sub.callback({ eventType: 'UPDATE', new: curRow, old: oldRow });
+                            if (eventMatches('UPDATE')) {
+                                sub.callback({ eventType: 'UPDATE', new: curRow, old: oldRow });
+                            }
                         }
                     }
-                    var prevKeys = Object.keys(prevMap);
-                    for (var p = 0; p < prevKeys.length; p++) {
-                        var pKey = prevKeys[p];
-                        if (!nextMap[pKey]) {
-                            sub.callback({ eventType: 'DELETE', new: {}, old: prevMap[pKey] });
+                    if (res.data.length < 50 && eventMatches('DELETE')) {
+                        var prevKeys = Object.keys(prevMap);
+                        for (var p = 0; p < prevKeys.length; p++) {
+                            var pKey = prevKeys[p];
+                            if (!nextMap[pKey]) {
+                                sub.callback({ eventType: 'DELETE', new: {}, old: prevMap[pKey] });
+                            }
                         }
                     }
                 }

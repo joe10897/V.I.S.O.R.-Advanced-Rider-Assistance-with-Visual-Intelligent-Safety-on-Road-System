@@ -165,6 +165,18 @@ async function verifyJwt(token: string, secret: string): Promise<Record<string, 
   const parts = token.split(".");
   if (parts.length !== 3) return null;
   const [headerB64, payloadB64, sigB64] = parts;
+  let header: Record<string, unknown>;
+  let payload: Record<string, unknown>;
+  let providedSig: Uint8Array;
+  try {
+    const decoder = new TextDecoder();
+    header = JSON.parse(decoder.decode(base64UrlDecode(headerB64))) as Record<string, unknown>;
+    payload = JSON.parse(decoder.decode(base64UrlDecode(payloadB64))) as Record<string, unknown>;
+    providedSig = base64UrlDecode(sigB64);
+  } catch {
+    return null;
+  }
+  if (!header || typeof header !== "object" || header.alg !== "HS256") return null;
   const data = `${headerB64}.${payloadB64}`;
   const key = await crypto.subtle.importKey(
     "raw",
@@ -174,16 +186,13 @@ async function verifyJwt(token: string, secret: string): Promise<Record<string, 
     ["sign"]
   );
   const expectedSig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data)));
-  const providedSig = base64UrlDecode(sigB64);
   if (expectedSig.length !== providedSig.length) return null;
   if (!crypto.subtle.timingSafeEqual(expectedSig, providedSig)) return null;
-  try {
-    const payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(payloadB64))) as Record<string, unknown>;
-    if (typeof payload.exp === "number" && Date.now() / 1000 > payload.exp) return null;
-    return payload;
-  } catch {
+  if (!payload || typeof payload !== "object") return null;
+  if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp) || Date.now() / 1000 > payload.exp) {
     return null;
   }
+  return payload;
 }
 
 async function verifyBearerSecret(authHeader: string | null, expectedSecret: string | undefined): Promise<boolean> {
@@ -445,6 +454,9 @@ function hydrateRows(rows: Record<string, unknown>[], jsonCols?: string[]): Reco
   });
 }
 
+const USER_SCOPED_TABLES = new Set(["ride_history", "day_ride", "month_ride", "ai_report", "line_contact_person"]);
+const AUTH_REQUIRED_WRITE_TABLES = new Set(["line_contact_person", "ai_report"]);
+
 async function handleDbQuery(request: Request, env: WorkerEnv, table: string, corsOrigin: string): Promise<Response> {
   const schema = TABLE_SCHEMA[table];
   if (!schema) {
@@ -455,14 +467,29 @@ async function handleDbQuery(request: Request, env: WorkerEnv, table: string, co
   const op = String(body.op || "select");
   const filters = Array.isArray(body.filters) ? ([...(body.filters as FilterSpec[])]) : [];
 
-  const sessionUser = await getSessionUser(request, env);
-  if (sessionUser && typeof sessionUser.id === "string" && ["ride_history", "day_ride", "month_ride", "ai_report", "line_contact_person"].includes(table)) {
-    const existingUidFilter = filters.find((f) => f.col === "user_id");
-    if (existingUidFilter && existingUidFilter.val !== sessionUser.id) {
-      return jsonRes({ data: null, error: { message: "Forbidden: user_id mismatch" } }, 403, corsOrigin);
+  const authHeader = request.headers.get("Authorization");
+  const hasAuthHeader = Boolean(authHeader && authHeader.trim().length > 0);
+  let sessionUser: Record<string, unknown> | null = null;
+  if (hasAuthHeader) {
+    sessionUser = await getSessionUser(request, env);
+    if (!sessionUser || typeof sessionUser.id !== "string") {
+      return jsonRes({ data: null, error: { message: "Unauthorized" } }, 401, corsOrigin);
     }
-    if (!existingUidFilter && (op === "update" || op === "delete")) {
-      filters.push({ col: "user_id", op: "eq", val: sessionUser.id });
+  } else if (AUTH_REQUIRED_WRITE_TABLES.has(table) && ["insert", "upsert", "update", "delete"].includes(op)) {
+    return jsonRes({ data: null, error: { message: "Unauthorized: authentication required for writes" } }, 401, corsOrigin);
+  }
+
+  const isUserScoped = Boolean(sessionUser && typeof sessionUser.id === "string" && USER_SCOPED_TABLES.has(table));
+  if (isUserScoped && sessionUser) {
+    const uid = sessionUser.id as string;
+    for (const f of filters) {
+      if (f.col === "user_id" && (f.op !== "eq" || f.val !== uid)) {
+        return jsonRes({ data: null, error: { message: "Forbidden: user_id mismatch" } }, 403, corsOrigin);
+      }
+    }
+    const hasOwnUidEq = filters.some((f) => f.col === "user_id" && f.op === "eq" && f.val === uid);
+    if (!hasOwnUidEq && (op === "select" || op === "update" || op === "delete")) {
+      filters.push({ col: "user_id", op: "eq", val: uid });
     }
   }
 
@@ -502,17 +529,29 @@ async function handleDbQuery(request: Request, env: WorkerEnv, table: string, co
     const rawRows = Array.isArray(body.rows) ? (body.rows as Record<string, unknown>[]) : [];
     if (rawRows.length === 0) return jsonRes({ data: [], error: null }, 200, corsOrigin);
 
-    const conflictCol = typeof body.onConflict === "string" && schema.columns.includes(body.onConflict)
-      ? body.onConflict
-      : schema.pk;
+    let conflictCols: string[] = [schema.pk];
+    if (typeof body.onConflict === "string" && body.onConflict.trim().length > 0) {
+      const requestedCols = body.onConflict.split(",").map((c) => c.trim()).filter(Boolean);
+      if (requestedCols.length === 0 || requestedCols.some((c) => !schema.columns.includes(c))) {
+        return jsonRes({ data: null, error: { message: `Invalid onConflict column(s): ${body.onConflict}` } }, 400, corsOrigin);
+      }
+      conflictCols = requestedCols;
+    }
+    const conflictExpr = conflictCols.map((c) => `"${c}"`).join(", ");
+    const conflictSet = new Set(conflictCols);
 
     const stmts: D1PreparedStatement[] = [];
     const aggregatePairs = new Map<string, { userId: string; timeIso: string }>();
 
     for (const rawRow of rawRows) {
       const rowObj = { ...rawRow };
-      if (sessionUser && typeof sessionUser.id === "string" && schema.columns.includes("user_id") && !rowObj.user_id) {
-        rowObj.user_id = sessionUser.id;
+      if (sessionUser && typeof sessionUser.id === "string" && schema.columns.includes("user_id")) {
+        if (isUserScoped && rowObj.user_id !== undefined && rowObj.user_id !== null && rowObj.user_id !== "" && rowObj.user_id !== sessionUser.id) {
+          return jsonRes({ data: null, error: { message: "Forbidden: user_id mismatch" } }, 403, corsOrigin);
+        }
+        if (!rowObj.user_id) {
+          rowObj.user_id = sessionUser.id;
+        }
       }
       const cols = Object.keys(rowObj).filter((c) => schema.columns.includes(c));
       if (cols.length === 0) continue;
@@ -522,11 +561,11 @@ async function handleDbQuery(request: Request, env: WorkerEnv, table: string, co
 
       let sql = `INSERT INTO "${table}" (${colList}) VALUES (${placeholders})`;
       if (op === "upsert") {
-        const updates = cols.filter((c) => c !== conflictCol).map((c) => `"${c}" = excluded."${c}"`).join(", ");
+        const updates = cols.filter((c) => !conflictSet.has(c)).map((c) => `"${c}" = excluded."${c}"`).join(", ");
         if (updates) {
-          sql += ` ON CONFLICT("${conflictCol}") DO UPDATE SET ${updates}`;
+          sql += ` ON CONFLICT(${conflictExpr}) DO UPDATE SET ${updates}`;
         } else {
-          sql += ` ON CONFLICT("${conflictCol}") DO NOTHING`;
+          sql += ` ON CONFLICT(${conflictExpr}) DO NOTHING`;
         }
       }
       stmts.push(env.VISOR_DB.prepare(sql).bind(...values));
@@ -550,6 +589,9 @@ async function handleDbQuery(request: Request, env: WorkerEnv, table: string, co
 
   if (op === "update") {
     const valuesObj = (body.values || {}) as Record<string, unknown>;
+    if (isUserScoped && sessionUser && Object.prototype.hasOwnProperty.call(valuesObj, "user_id") && valuesObj.user_id !== sessionUser.id) {
+      return jsonRes({ data: null, error: { message: "Forbidden: cannot reassign user_id" } }, 403, corsOrigin);
+    }
     const updateCols = Object.keys(valuesObj).filter((c) => schema.columns.includes(c) && c !== schema.pk);
     if (updateCols.length === 0) {
       return jsonRes({ data: null, error: { message: "No valid columns to update" } }, 400, corsOrigin);
@@ -583,7 +625,19 @@ async function handleSendSos(request: Request, env: WorkerEnv, corsOrigin: strin
   const message = String(body.message || "🚨【V.I.S.O.R. 緊急求救】騎士發生狀況，請立即查看位置！");
   const loc = (body.location || {}) as { lat?: number; lng?: number };
 
-  if (!userId) {
+  const authHeader = request.headers.get("Authorization");
+  if (authHeader && authHeader.trim().length > 0) {
+    const sessionUser = await getSessionUser(request, env);
+    if (!sessionUser || typeof sessionUser.id !== "string") {
+      return jsonRes({ data: null, error: { message: "Unauthorized" } }, 401, corsOrigin);
+    }
+    if (!userId) {
+      return jsonRes({ data: null, error: { message: "缺少 user_id，無法查詢緊急聯絡人" } }, 400, corsOrigin);
+    }
+    if (sessionUser.id !== userId) {
+      return jsonRes({ data: null, error: { message: "Forbidden: user_id mismatch" } }, 403, corsOrigin);
+    }
+  } else if (!userId) {
     return jsonRes({ data: null, error: { message: "缺少 user_id，無法查詢緊急聯絡人" } }, 400, corsOrigin);
   }
 
@@ -631,7 +685,12 @@ async function handleSendSos(request: Request, env: WorkerEnv, corsOrigin: strin
       },
       body: JSON.stringify({ to: c.line_user_id, messages: lineMessages }),
     });
-    if (pushRes.ok) sentCount += 1;
+    if (pushRes.ok) {
+      sentCount += 1;
+    } else {
+      const errBody = await pushRes.text().catch(() => "");
+      console.error(JSON.stringify({ message: "LINE push failed", contact_id: c.id, status: pushRes.status, error: errBody.slice(0, 300) }));
+    }
   }
 
   return jsonRes({ data: { sent: sentCount > 0, delivered_count: sentCount, total_contacts: contacts.length }, error: null }, 200, corsOrigin);
@@ -660,7 +719,12 @@ async function handleLineWebhook(request: Request, env: WorkerEnv, corsOrigin: s
     }
   }
 
-  const body = JSON.parse(rawBody || "{}") as { events?: Array<Record<string, unknown>> };
+  let body: { events?: Array<Record<string, unknown>> };
+  try {
+    body = JSON.parse(rawBody || "{}") as { events?: Array<Record<string, unknown>> };
+  } catch {
+    return jsonRes({ error: "Invalid JSON body" }, 400, corsOrigin);
+  }
   const events = Array.isArray(body.events) ? body.events : [];
 
   for (const ev of events) {
@@ -765,7 +829,12 @@ export default {
             corsOrigin
           );
         }
-        const rawKey = decodeURIComponent(pathname.slice("/api/media/".length)).replace(/^\/+/, "");
+        let rawKey: string;
+        try {
+          rawKey = decodeURIComponent(pathname.slice("/api/media/".length)).replace(/^\/+/, "");
+        } catch {
+          return jsonRes({ error: "Invalid media key encoding" }, 400, corsOrigin);
+        }
         if (!rawKey || rawKey.includes("..") || !ALLOWED_MEDIA_KEY.test(rawKey)) {
           return jsonRes({ error: "Invalid media key" }, 400, corsOrigin);
         }
