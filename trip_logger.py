@@ -10,9 +10,10 @@
 import os
 import time
 import csv
+import json
 import queue
 import threading
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 class TripLogger:
     def __init__(self, output_dir: str = "trips"):
@@ -54,6 +55,18 @@ class TripLogger:
         self.dist_count = 0             # 距離取樣點數
         self.fps_sum = 0.0              # FPS 累加
         self.fps_records = 0            # FPS 取樣點數
+        self.hard_example_count = 0     # Hard Example 難例標記累計數
+
+        # 五維實驗矩陣情境 Metadata (V.I.S.O.R. Naturalistic Riding Validation)
+        self.scenario_meta: Dict[str, Any] = {
+            "ride_id": "",
+            "route_id": "R1",
+            "road_type": "都會幹道",
+            "time_slot": "T3",
+            "weather": "W0",
+            "illumination": "Daylight",
+            "model_version": "M0"
+        }
 
         self.lock = threading.Lock()
 
@@ -62,9 +75,15 @@ class TripLogger:
         self.worker_thread = threading.Thread(target=self._write_worker, daemon=True)
         self.worker_thread.start()
 
-    def start_trip(self, label: str = "RoadTest", trip_id: str = None, timestamp_str: str = None) -> Dict[str, Any]:
+    def start_trip(
+        self,
+        label: str = "RoadTest",
+        trip_id: str = None,
+        timestamp_str: str = None,
+        metadata: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
         """
-        開始一次新的路測紀錄 session
+        開始一次新的路測紀錄 session（支援五維情境 Metadata 與完整 Log Schema）
         """
         with self.lock:
             if self.is_logging:
@@ -80,6 +99,18 @@ class TripLogger:
                 self.trip_id = f"trip_{timestamp_str}"
             self.trip_label = label
             self.file_path = os.path.join(self.output_dir, f"{self.trip_id}.csv")
+
+            meta = metadata or {}
+            self.scenario_meta = {
+                "ride_id": self.trip_id,
+                "route_id": str(meta.get("route_id", "R1")),
+                "road_type": str(meta.get("road_type", "都會幹道")),
+                "time_slot": str(meta.get("time_slot", "T3")),
+                "weather": str(meta.get("weather", "W0")),
+                "illumination": str(meta.get("illumination", "Daylight")),
+                "model_version": str(meta.get("model_version", "M0"))
+            }
+            self.hard_example_count = 0
 
             # 重設統計數據
             self.total_records = 0
@@ -106,7 +137,7 @@ class TripLogger:
             self.fps_sum = 0.0
             self.fps_records = 0
 
-            # 建立並初始化 CSV 表頭 (包含論文車種細分與雙鏡頭空間欄位)
+            # 建立並初始化 CSV 表頭 (保留既有 26 欄並向後擴充 22 個論文自然騎乘 Log Schema 欄位)
             try:
                 self.csv_file = open(self.file_path, mode="w", newline="", encoding="utf-8")
                 self.csv_writer = csv.writer(self.csv_file)
@@ -136,7 +167,30 @@ class TripLogger:
                     "fps",
                     "cpu_usage",
                     "cpu_temp",
-                    "speed_source"
+                    "speed_source",
+                    # === 擴充自然騎乘實證 Log Schema (22 欄) ===
+                    "ride_id",
+                    "route_id",
+                    "road_type",
+                    "weather",
+                    "illumination",
+                    "time_slot",
+                    "roll",
+                    "pitch",
+                    "yaw",
+                    "acc_x",
+                    "acc_y",
+                    "acc_z",
+                    "front_frame_id",
+                    "rear_frame_id",
+                    "detected_class",
+                    "confidence",
+                    "bbox",
+                    "inference_latency_ms",
+                    "memory_usage",
+                    "battery_voltage",
+                    "alert_triggered",
+                    "hard_example_flag"
                 ])
                 self.csv_file.flush()
             except Exception as e:
@@ -187,11 +241,21 @@ class TripLogger:
         step_min_dist = 999.0
 
         detections = data.get("detections")
+        confs = []
+        detected_class_list = []
+        primary_bbox = []
         if detections and isinstance(detections, list):
             for d in detections:
                 if not isinstance(d, dict):
                     continue
                 cls_raw = str(d.get("class", "")).lower()
+                if cls_raw:
+                    detected_class_list.append(cls_raw)
+                conf_val = float(d.get("confidence", d.get("conf", 0.0)) or 0.0)
+                if conf_val > 0.0:
+                    confs.append(conf_val)
+                if not primary_bbox and isinstance(d.get("bbox"), list):
+                    primary_bbox = d.get("bbox", [])
                 cam = str(d.get("camera", "")).lower()
                 if not cam:
                     cam = "rear" if alert_dir in ["rear", "left", "right"] else "front"
@@ -285,7 +349,36 @@ class TripLogger:
                 self.fps_sum += fps
                 self.fps_records += 1
 
-        # 構建資料行 (擴充 9 個論文量化欄位)
+            roll_val = round(float(data.get("roll", tilt) or 0.0), 2)
+            pitch_val = round(float(data.get("pitch", 0.0) or 0.0), 2)
+            yaw_val = round(float(data.get("yaw", data.get("heading", 0.0)) or 0.0), 2)
+            acc_x_val = round(float(data.get("acc_x", 0.0) or 0.0), 3)
+            acc_y_val = round(float(data.get("acc_y", 0.0) or 0.0), 3)
+            acc_z_val = round(float(data.get("acc_z", 0.0) or 0.0), 3)
+            front_fid = int(data.get("front_frame_id", self.total_records))
+            rear_fid = int(data.get("rear_frame_id", self.total_records))
+            detected_cls_str = ";".join(detected_class_list) if detected_class_list else str(threat_cls or "")
+            min_conf_val = round(min(confs), 4) if confs else round(float(data.get("confidence", 0.0) or 0.0), 4)
+            bbox_str = json.dumps(primary_bbox)
+            inf_lat_ms = round(float(data.get("inference_latency_ms", round(1000.0 / fps, 1) if fps > 0 else 0.0) or 0.0), 1)
+            mem_usage = round(float(data.get("memory_usage", 0.0) or 0.0), 1)
+            batt_v = round(float(data.get("battery_voltage", 0.0) or 0.0), 2)
+            alert_triggered = 1 if alert_lvl in ("danger", "warning", "critical") else 0
+
+            meta_weather = self.scenario_meta.get("weather", "W0")
+            meta_illum = self.scenario_meta.get("illumination", "Daylight")
+            has_low_conf = any(c < 0.35 for c in confs)
+            hard_example_flag = 1 if (
+                has_low_conf
+                or abs(roll_val) > 10.0
+                or alert_triggered == 1
+                or meta_weather in ("W2", "W3", "W4")
+                or meta_illum in ("Backlight", "Dusk", "Night")
+            ) else 0
+            if hard_example_flag:
+                self.hard_example_count += 1
+
+        # 構建資料行 (既有 26 欄 + 22 個自然騎乘 Log Schema 欄位)
         row = [
             round(now, 3),
             elapsed,
@@ -312,7 +405,30 @@ class TripLogger:
             round(fps, 1),
             round(data.get("cpu", 0.0), 1),
             round(data.get("temp", 0.0), 1),
-            data.get("speed_source", "sim")
+            data.get("speed_source", "sim"),
+            # === 擴充自然騎乘實證 Log Schema (22 欄) ===
+            self.scenario_meta.get("ride_id", self.trip_id or ""),
+            self.scenario_meta.get("route_id", "R1"),
+            self.scenario_meta.get("road_type", "都會幹道"),
+            meta_weather,
+            meta_illum,
+            self.scenario_meta.get("time_slot", "T3"),
+            roll_val,
+            pitch_val,
+            yaw_val,
+            acc_x_val,
+            acc_y_val,
+            acc_z_val,
+            front_fid,
+            rear_fid,
+            detected_cls_str,
+            min_conf_val,
+            bbox_str,
+            inf_lat_ms,
+            mem_usage,
+            batt_v,
+            alert_triggered,
+            hard_example_flag
         ]
 
         try:
@@ -491,6 +607,13 @@ class TripLogger:
             avg_latency = round(1000.0 / avg_fps, 1) if avg_fps > 0 else 44.6
             avg_distance = round(self.dist_sum / max(1, self.dist_count), 2) if self.dist_count > 0 else 0.0
             min_threat = round(self.min_threat_dist, 2) if self.min_threat_dist < 990 else 0.0
+            traffic_density = round(self.det_total_count / max(1, self.total_records), 2)
+            if traffic_density < 5.0:
+                traffic_level = "Low"
+            elif traffic_density <= 15.0:
+                traffic_level = "Medium"
+            else:
+                traffic_level = "High"
 
             summary = {
                 "status": "stopped",
@@ -526,8 +649,27 @@ class TripLogger:
                 "avg_fps": avg_fps,
                 "avg_latency_ms": avg_latency,
                 "avg_distance_m": avg_distance,
-                "min_threat_dist_m": min_threat
+                "min_threat_dist_m": min_threat,
+                # 五維自然騎乘情境與營運密度統計
+                "route_id": self.scenario_meta.get("route_id", "R1"),
+                "road_type": self.scenario_meta.get("road_type", "都會幹道"),
+                "time_slot": self.scenario_meta.get("time_slot", "T3"),
+                "weather": self.scenario_meta.get("weather", "W0"),
+                "illumination": self.scenario_meta.get("illumination", "Daylight"),
+                "model_version": self.scenario_meta.get("model_version", "M0"),
+                "traffic_density": traffic_density,
+                "traffic_level": traffic_level,
+                "hard_example_count": self.hard_example_count
             }
+
+            # 輸出五維情境 Metadata JSON (<trip_id>_meta.json)
+            meta_path = os.path.join(self.output_dir, f"{self.trip_id}_meta.json")
+            try:
+                with open(meta_path, "w", encoding="utf-8") as mf:
+                    json.dump(summary, mf, ensure_ascii=False, indent=2)
+                summary["meta_file"] = os.path.basename(meta_path)
+            except Exception as me:
+                print(f"[TRIP_LOGGER ERROR] 寫入情境 Meta JSON 失敗: {me}")
 
             # 自動生成論文報告
             thesis_file = self._generate_thesis_markdown_report(summary)

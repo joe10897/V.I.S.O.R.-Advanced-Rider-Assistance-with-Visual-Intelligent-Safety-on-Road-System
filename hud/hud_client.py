@@ -115,8 +115,17 @@ class HudClient:
         # UDP Socket
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
+        except Exception:
+            pass
         self.sock.bind(('0.0.0.0', self.port))
         self.sock.settimeout(0.5)
+
+        # Packet sequence & loss tracking
+        self.last_seq = None
+        self.rx_packets = 0
+        self.dropped_packets = 0
 
         # Fonts setup (Optimized for 128x64 OLED)
         self.font_speed = ImageFont.load_default()
@@ -261,6 +270,22 @@ class HudClient:
                     break
 
                 with self.data_lock:
+                    seq = payload.get("seq")
+                    if seq is not None:
+                        try:
+                            seq_int = int(seq)
+                            self.rx_packets += 1
+                            if self.last_seq is not None:
+                                if seq_int > self.last_seq + 1:
+                                    self.dropped_packets += (seq_int - self.last_seq - 1)
+                                elif seq_int < self.last_seq:
+                                    # Pi 5 restarted or sequence wrapped
+                                    pass
+                            self.last_seq = seq_int
+                        except (TypeError, ValueError):
+                            pass
+                    else:
+                        self.rx_packets += 1
                     self.latest_data = payload
                     self.last_received = time.time()
 
@@ -307,12 +332,24 @@ class HudClient:
         hb_sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
 
         while self.running:
+            now = time.time()
+            with self.data_lock:
+                last_rx = self.last_received
+                rx = self.rx_packets
+                dropped = self.dropped_packets
+                if last_rx > 0 and (now - last_rx) > 6.0:
+                    self.pi5_ip = None
+
             size_str = "0.96\"" if self.device_model == "SSD1306" else "1.3\""
+            loss_rate = round(dropped / max(1, rx + dropped), 4)
             payload = json.dumps({
                 "device": "HUD",
                 "display": f"{self.device_model} {size_str} (0x{self.i2c_addr:02X})",
-                "timestamp": time.time(),
-                "status": "active"
+                "timestamp": now,
+                "status": "active",
+                "rx_packets": rx,
+                "dropped_packets": dropped,
+                "loss_rate": loss_rate
             }).encode('utf-8')
 
             targets = []

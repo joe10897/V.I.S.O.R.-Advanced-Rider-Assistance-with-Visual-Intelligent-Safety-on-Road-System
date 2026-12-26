@@ -390,6 +390,7 @@ class MainController:
             trip_id = data.get("trip_id")
             timestamp_str = data.get("timestamp_str")
             client_epoch = data.get("epoch")
+            trip_metadata = data.get("metadata")
             if client_epoch and os.name != 'nt':
                 try:
                     c_epoch = float(client_epoch)
@@ -397,7 +398,7 @@ class MainController:
                     print(f"[TIME_SYNC] 啟動路測時已強制同步 Pi 5 系統時間至真實手機時間戳")
                 except Exception:
                     pass
-            res = self.trip_logger.start_trip(label, trip_id=trip_id, timestamp_str=timestamp_str)
+            res = self.trip_logger.start_trip(label, trip_id=trip_id, timestamp_str=timestamp_str, metadata=trip_metadata)
             self.bt_server.broadcast({
                 "type": "trip_status",
                 "status": res
@@ -932,11 +933,11 @@ class MainController:
                     last_tilt = active_tilt
 
                     # Check HUD Heartbeat
-                    last_hb, _, hud_ip = self.udp_listener.get_last_heartbeat()
-                    if hud_ip and hud_ip != '0.0.0.0' and getattr(self.udp_broadcaster, 'broadcast_ip', '') != hud_ip:
-                        self.udp_broadcaster.set_target_ip(hud_ip)
-                        
+                    last_hb, hud_hb_data, hud_ip = self.udp_listener.get_last_heartbeat()
                     hud_online = (time.time() - last_hb) < self.hud_timeout
+                    if hud_ip and hud_ip != '0.0.0.0' and hud_online and last_hb != getattr(self, '_last_hud_hb_time', 0.0):
+                        self._last_hud_hb_time = last_hb
+                        self.udp_broadcaster.set_target_ip(hud_ip)
                     
                     # AI 視覺或展示循環
                     if not self.exhibition_mode:
@@ -972,6 +973,8 @@ class MainController:
                             "system": {
                                 "pi5_status": "demo" if self.demo_mode else "online",
                                 "hud_status": "online" if hud_online else "offline",
+                                "hud_loss_rate": (hud_hb_data or {}).get("loss_rate", 0.0),
+                                "hud_rx_packets": (hud_hb_data or {}).get("rx_packets", 0),
                                 "cpu": psutil.cpu_percent(),
                                 "mem": psutil.virtual_memory().percent,
                                 "temp": self.get_cpu_temp()
@@ -1071,6 +1074,8 @@ class MainController:
                         "system": {
                             "pi5_status": "exhibition" if self.exhibition_mode else ("demo" if self.demo_mode else "online"),
                             "hud_status": "online" if hud_online else "offline",
+                            "hud_loss_rate": (hud_hb_data or {}).get("loss_rate", 0.0),
+                            "hud_rx_packets": (hud_hb_data or {}).get("rx_packets", 0),
                             "cpu": psutil.cpu_percent(),
                             "mem": psutil.virtual_memory().percent,
                             "temp": self.get_cpu_temp()
@@ -1088,19 +1093,31 @@ class MainController:
                     # 紀錄實車路測數據 (若已啟動路測且非展覽模式)
                     if self.trip_logger.is_logging and not self.exhibition_mode:
                         curr_fps = round(1.0 / max(0.001, dt), 1) if dt > 0 else 20.0
+                        pt = self.phone_telemetry or {}
                         self.trip_logger.log_step({
                             "speed": active_speed,
                             "tilt": active_tilt,
                             "warning": warning,
-                            "lat": self.phone_telemetry.get("lat", 0.0) if self.phone_telemetry else 0.0,
-                            "lng": self.phone_telemetry.get("lng", 0.0) if self.phone_telemetry else 0.0,
-                            "heading": self.phone_telemetry.get("heading", 0.0) if self.phone_telemetry else 0.0,
+                            "lat": pt.get("lat", 0.0),
+                            "lng": pt.get("lng", 0.0),
+                            "heading": pt.get("heading", 0.0),
                             "detections": detections or [],
                             "detections_count": len(detections) if detections else 0,
                             "fps": curr_fps,
+                            "inference_latency_ms": round(dt * 1000, 1),
                             "cpu": payload["system"]["cpu"],
+                            "memory_usage": payload["system"]["mem"],
                             "temp": payload["system"]["temp"],
-                            "speed_source": speed_source
+                            "speed_source": speed_source,
+                            "roll": active_tilt,
+                            "pitch": float(pt.get("pitch", 0.0) or 0.0),
+                            "yaw": float(pt.get("yaw", pt.get("heading", 0.0)) or 0.0),
+                            "acc_x": float(pt.get("acc_x", 0.0) or 0.0),
+                            "acc_y": float(pt.get("acc_y", 0.0) or 0.0),
+                            "acc_z": float(pt.get("acc_z", 0.0) or 0.0),
+                            "front_frame_id": self.frame_count,
+                            "rear_frame_id": self.frame_count,
+                            "battery_voltage": float(pt.get("battery_voltage", 0.0) or 0.0)
                         })
                     
                     # 4. Broadcast
