@@ -1,12 +1,14 @@
+import json
 import socket
 import threading
-import json
 import time
+
 
 class UdpListener:
     """
-    負責監聽來自區域網路的 UDP 封包 (例如 HUD 的心跳)。
+    負責監聽來自區域網路的 UDP 封包 (HUD 心跳與 cmd_ack 指令確認)。
     """
+
     def __init__(self, port=5006):
         self.port = port
         self.running = False
@@ -14,14 +16,16 @@ class UdpListener:
         # Allow multiple sockets to bind to this port (useful for development)
         self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            self.socket.bind(('0.0.0.0', self.port))
+            self.socket.bind(("0.0.0.0", self.port))
             print(f"[INFO] UDP Listener bound to port {self.port}")
         except Exception as e:
             print(f"[ERROR] UDP Bind failed: {e}")
 
+        self.lock = threading.Lock()
         self.latest_data = {}
-        self.last_received_time = 0
+        self.last_received_time = 0.0
         self.last_addr = None
+        self.ack_callback = None
         self.thread = threading.Thread(target=self._listen_loop, daemon=True)
 
     def start(self):
@@ -31,30 +35,48 @@ class UdpListener:
     def _listen_loop(self):
         while self.running:
             try:
-                # Non-blocking check or timeout
                 self.socket.settimeout(1.0)
-                data, addr = self.socket.recvfrom(1024)
-                
+                data, addr = self.socket.recvfrom(2048)
+
                 try:
-                    payload = json.loads(data.decode('utf-8'))
+                    payload = json.loads(data.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    continue
+
+                if not isinstance(payload, dict):
+                    continue
+
+                if payload.get("type") == "cmd_ack":
+                    cb = self.ack_callback
+                    if cb is not None:
+                        try:
+                            cb(payload, addr)
+                        except Exception as cb_err:
+                            print(f"[ERROR] UDP ACK callback error: {cb_err}")
+                    continue
+
+                now = time.time()
+                with self.lock:
                     self.latest_data = payload
-                    self.last_received_time = time.time()
+                    self.last_received_time = now
                     if addr and addr[0]:
                         self.last_addr = addr[0]
-                    # print(f"[DEBUG] Heartbeat from {addr}: {payload}")
-                except json.JSONDecodeError:
-                    pass
-                    
+
             except socket.timeout:
                 continue
             except Exception as e:
-                if self.running:
-                    print(f"[ERROR] UDP Listen Error: {e}")
-                break
+                if not self.running:
+                    break
+                print(f"[ERROR] UDP Listen Error: {e}")
+                time.sleep(0.05)
 
     def get_last_heartbeat(self):
-        return self.last_received_time, self.latest_data, self.last_addr
+        with self.lock:
+            return self.last_received_time, dict(self.latest_data), self.last_addr
 
     def stop(self):
         self.running = False
-        self.socket.close()
+        try:
+            self.socket.close()
+        except Exception:
+            pass
