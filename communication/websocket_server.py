@@ -1,11 +1,59 @@
 import asyncio
 import json
+import socket
 import websockets
+
+
+class _WebSocketServeContext:
+    """Async context manager wrapper that populates ws_server.server for stop()."""
+
+    def __init__(self, ws_server, serve_kwargs):
+        self._ws_server = ws_server
+        self._serve_kwargs = serve_kwargs
+        self._serve_cm = None
+
+    async def __aenter__(self):
+        try:
+            self._serve_cm = websockets.serve(
+                self._ws_server.handler,
+                self._ws_server.host,
+                self._ws_server.port,
+                **self._serve_kwargs,
+            )
+            server = await self._serve_cm.__aenter__()
+        except TypeError:
+            try:
+                self._serve_cm = websockets.serve(
+                    self._ws_server.handler,
+                    self._ws_server.host,
+                    self._ws_server.port,
+                    ping_interval=15,
+                    ping_timeout=10,
+                )
+                server = await self._serve_cm.__aenter__()
+            except TypeError:
+                self._serve_cm = websockets.serve(
+                    self._ws_server.handler,
+                    self._ws_server.host,
+                    self._ws_server.port,
+                )
+                server = await self._serve_cm.__aenter__()
+        self._ws_server.server = server
+        return server
+
+    async def __aexit__(self, exc_type, exc, tb):
+        try:
+            if self._serve_cm is not None:
+                return await self._serve_cm.__aexit__(exc_type, exc, tb)
+        finally:
+            self._ws_server.server = None
+
 
 class VisorWebSocketServer:
     """
     負責與 V.I.S.O.R. 手機 App 進行雙向通訊的 WebSocket 伺服器。
     """
+
     def __init__(self, host="0.0.0.0", port=8765):
         self.host = host
         self.port = port
@@ -15,25 +63,29 @@ class VisorWebSocketServer:
 
     async def handler(self, websocket):
         """
-        處理單一客戶端連線。
+        處理單一客戶端連線；指令回呼例外不會中斷客戶端連線。
         """
         self.clients.add(websocket)
         try:
             async for message in websocket:
                 try:
                     data = json.loads(message)
-                    if self.command_callback:
-                        # Ensure callback is awaited if it's async
+                except json.JSONDecodeError:
+                    print(f"Received non-JSON from App: {message}")
+                    continue
+
+                if self.command_callback:
+                    try:
                         if asyncio.iscoroutinefunction(self.command_callback):
                             await self.command_callback(data)
                         else:
                             self.command_callback(data)
-                except json.JSONDecodeError:
-                    print(f"Received non-JSON from App: {message}")
-        except websockets.exceptions.ConnectionClosedError:
+                    except Exception as cb_err:
+                        print(f"[WS] command_callback error: {cb_err}")
+        except (websockets.exceptions.ConnectionClosedError, websockets.exceptions.ConnectionClosedOK):
             pass
         finally:
-            self.clients.remove(websocket)
+            self.clients.discard(websocket)
 
     async def broadcast(self, data: dict):
         """
@@ -41,26 +93,27 @@ class VisorWebSocketServer:
         """
         if not self.clients:
             return
-        
+
         message = json.dumps(data)
+        clients = list(self.clients)
         await asyncio.gather(
-            *[client.send(message) for client in self.clients],
-            return_exceptions=True
+            *[client.send(message) for client in clients],
+            return_exceptions=True,
         )
 
     def start(self):
         """
-        啟動伺服器 (返回 serve 物件以便於 async with 使用)。
-        支援 socket reuse_address / reuse_port，避免服務快速重啟時 [errno 98] address already in use
+        啟動伺服器 (返回 async context manager，相容 `async with self.server.start():`)。
+        支援 socket reuse_address / reuse_port 與 ping_interval=15 / ping_timeout=10。
         """
-        import socket
-        kwargs = {"reuse_address": True}
+        kwargs = {
+            "reuse_address": True,
+            "ping_interval": 15,
+            "ping_timeout": 10,
+        }
         if hasattr(socket, "SO_REUSEPORT"):
             kwargs["reuse_port"] = True
-        try:
-            return websockets.serve(self.handler, self.host, self.port, **kwargs)
-        except TypeError:
-            return websockets.serve(self.handler, self.host, self.port)
+        return _WebSocketServeContext(self, kwargs)
 
     async def stop(self):
         """
@@ -69,3 +122,4 @@ class VisorWebSocketServer:
         if self.server:
             self.server.close()
             await self.server.wait_closed()
+            self.server = None

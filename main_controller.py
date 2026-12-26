@@ -23,6 +23,7 @@ from vision.recorder import DashcamRecorder
 from vision.sensor_sim import SensorSim
 from trip_logger import TripLogger
 from config_loader import load_config, save_config
+from visor_protocol import build_hud_payload
 
 # New YOLOv26 pipeline
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "YOLOv26_DEMO"))
@@ -34,17 +35,24 @@ class MainController:
     負責協調感測器數據輸入、AI 推理與數據分發。
     支援實車模式、展示模擬模式 (Demo) 以及展覽演示循環模式 (Exhibition)。
     """
-    def __init__(self, video_source=None, demo_mode=False, exhibition_mode=False):
+    def __init__(self, video_source=None, demo_mode=False, exhibition_mode=False, hud_host=None):
         self.config = load_config()
         self.demo_mode = demo_mode
         self.exhibition_mode = exhibition_mode or self.config.get('system', {}).get('exhibition_mode_default', False)
         self.exhibition_start_time = time.time()
         self.show_visual = False
+        self.hud_host = hud_host
+        self._loop = None
+        self._pending_acks = {}
+        self._pending_acks_lock = threading.Lock()
         
         # Network Config
         net_conf = self.config['network']
         self.udp_broadcaster = UdpBroadcaster(ip=net_conf['broadcast_ip'], port=net_conf['udp_port'])
+        if self.hud_host:
+            self.udp_broadcaster.set_target_ip(self.hud_host)
         self.udp_listener = UdpListener(port=net_conf['hud_listener_port'])
+        self.udp_listener.ack_callback = self._on_udp_ack
         self.ws_server = VisorWebSocketServer(host=net_conf['websocket_host'], port=net_conf['websocket_port'])
         self.ws_server.command_callback = self.handle_command
         
@@ -117,13 +125,8 @@ class MainController:
 
         print(f"[INFO] Using Rear Camera: {self.video_source_rear} (type={cfg_type_rear}, rotate={cfg_rotate_rear})")
 
-        # 實體鏡頭防衝突驗證：若兩者皆連線且綁定至相同 /dev/video* 節點，停用後鏡頭以避免誤警
-        if self.reader_front and self.reader_rear:
-            if getattr(self.reader_front, 'is_hardware_connected', False) and getattr(self.reader_rear, 'is_hardware_connected', False):
-                if getattr(self.reader_front, 'actual_source', None) == getattr(self.reader_rear, 'actual_source', None) and not self.demo_mode:
-                    print(f"[WARN] [!] 偵測到前鏡頭與後鏡頭綁定至相同硬體節點 ({self.reader_front.actual_source})！自動停用後鏡頭，以單前鏡頭 ADAS 模式運行。")
-                    self.reader_rear.is_hardware_connected = False
-                    self.reader_rear.is_dummy = True
+        # 實體鏡頭防衝突驗證：檢查設定來源與已連線之硬體節點是否重複
+        self._check_duplicate_camera_sources()
         
         # Initialize AI Models (YOLOv26n + LSTR CULane + SpatialFusion v2 with IMX662 configs)
         visor_conf = self.config.get("visor", {})
@@ -177,29 +180,100 @@ class MainController:
         self.phone_telemetry = None
         self.phone_telemetry_last_rx = 0.0
 
-        # 啟動即刻廣播初始待機遙測，確保 HUD 開機 0 秒立即點亮並連線
-        self.udp_broadcaster.send_data({
-            "timestamp": time.time(),
-            "speed": 0,
-            "tilt": 0,
-            "warning": None,
-            "radar_targets": [],
-            "ai_results": [],
-            "system": {
-                "pi5_status": "online",
-                "hud_status": "online",
-                "cpu": 0,
-                "mem": 0,
-                "temp": 0
-            },
-            "recording": {
-                "is_recording": False,
-                "duration": 0
-            },
-            "hud_config": self.hud_config,
-            "app_data": {},
-            "alert": 0
-        })
+        # 啟動即刻廣播初始待機遙測（精簡 <512B v2 封包），確保 HUD 開機 0 秒立即點亮並連線
+        self.udp_broadcaster.send_data(
+            build_hud_payload(
+                timestamp=time.time(),
+                speed=0,
+                tilt=0,
+                speed_source="real",
+                warning=None,
+                alert=0,
+                hud_config=self.hud_config,
+                pi5_status="demo" if self.demo_mode else "online",
+                hud_status="online",
+                cpu=0,
+                temp=0,
+            )
+        )
+
+    @staticmethod
+    def _normalize_video_source(source):
+        if source is None:
+            return None
+        if isinstance(source, int):
+            return f"idx:{source}"
+        if isinstance(source, str):
+            stripped = source.strip()
+            if not stripped:
+                return None
+            if stripped.isdigit():
+                return f"idx:{int(stripped)}"
+            if os.path.exists(stripped):
+                return os.path.realpath(stripped)
+            return stripped
+        return str(source)
+
+    def _check_duplicate_camera_sources(self):
+        """Disable reader_rear if front and rear resolve to the same source outside demo mode."""
+        if self.demo_mode or not (self.reader_front and self.reader_rear):
+            return
+
+        norm_front = self._normalize_video_source(self.video_source_front)
+        norm_rear = self._normalize_video_source(self.video_source_rear)
+        if norm_front is not None and norm_front == norm_rear:
+            print(f"[WARN] [!] 偵測到前鏡頭與後鏡頭設定來源重複 ({norm_front})！自動停用後鏡頭，以單前鏡頭 ADAS 模式運行。")
+            self.reader_rear.is_hardware_connected = False
+            self.reader_rear.is_dummy = True
+            return
+
+        if getattr(self.reader_front, 'is_hardware_connected', False) and getattr(self.reader_rear, 'is_hardware_connected', False):
+            act_front = self._normalize_video_source(getattr(self.reader_front, 'actual_source', None))
+            act_rear = self._normalize_video_source(getattr(self.reader_rear, 'actual_source', None))
+            if act_front is not None and act_front == act_rear:
+                print(f"[WARN] [!] 偵測到前鏡頭與後鏡頭綁定至相同硬體節點 ({act_front})！自動停用後鏡頭，以單前鏡頭 ADAS 模式運行。")
+                self.reader_rear.is_hardware_connected = False
+                self.reader_rear.is_dummy = True
+
+    def _on_udp_ack(self, payload, addr):
+        cmd_id = payload.get("cmd_id") if isinstance(payload, dict) else None
+        if not cmd_id:
+            return
+        with self._pending_acks_lock:
+            ev = self._pending_acks.get(cmd_id)
+        if ev is not None:
+            ev.set()
+
+    def _send_hud_command_async(self, command, retries=3, interval=0.15):
+        """Send a HUD UDP command with cmd_id ACK retry off the event/callback thread."""
+        def _worker():
+            assigned = {}
+
+            def _register_event(cmd_id):
+                ev = threading.Event()
+                assigned["cmd_id"] = cmd_id
+                with self._pending_acks_lock:
+                    self._pending_acks[cmd_id] = ev
+                return ev
+
+            try:
+                ok = self.udp_broadcaster.send_command_with_ack(
+                    command,
+                    wait_event_fn=_register_event,
+                    retries=retries,
+                    interval=interval,
+                )
+                if not ok:
+                    print(f"[UDP] HUD command ACK timeout: cmd_id={assigned.get('cmd_id')}")
+            finally:
+                cid = assigned.get("cmd_id")
+                if cid:
+                    with self._pending_acks_lock:
+                        self._pending_acks.pop(cid, None)
+
+        thread = threading.Thread(target=_worker, daemon=True)
+        thread.start()
+        return thread
 
     def get_cpu_temp(self):
         """獲取 CPU 溫度 (適用於 Raspberry Pi / Linux)"""
@@ -213,19 +287,21 @@ class MainController:
             return 0.0
 
     def broadcast_to_clients(self, payload):
-        """同步廣播至藍牙及非同步 WebSocket 用戶端"""
+        """同步廣播至藍牙及非同步 WebSocket 用戶端（支援跨執行緒安全投遞）"""
         self.bt_server.broadcast(payload)
         if hasattr(self, 'ws_server') and self.ws_server:
             try:
                 loop = asyncio.get_running_loop()
                 loop.create_task(self.ws_server.broadcast(payload))
             except RuntimeError:
-                pass
+                target_loop = getattr(self, '_loop', None)
+                if target_loop is not None and target_loop.is_running() and not target_loop.is_closed():
+                    asyncio.run_coroutine_threadsafe(self.ws_server.broadcast(payload), target_loop)
 
     def handle_command(self, data):
         action = data.get("action")
         if action == "ping":
-            self.bt_server.broadcast({
+            self.broadcast_to_clients({
                 "type": "pong",
                 "timestamp": time.time()
             })
@@ -281,7 +357,7 @@ class MainController:
         elif action == "toggle_recording":
             is_rec = self.recorder.toggle_recording(data.get("enabled"))
             msg = "🔴 已啟動行車錄影" if is_rec else "⏹️ 行車錄影已停止並存檔"
-            self.bt_server.broadcast({
+            self.broadcast_to_clients({
                 "type": "notification",
                 "level": "info",
                 "title": "行車記錄儀",
@@ -294,11 +370,18 @@ class MainController:
             self.config["hud_config"] = self.hud_config
             save_config(self.config)
             print(f"[COMMAND] HUD Config Updated & Saved: {self.hud_config}")
-            # 即刻廣播至 Pi Zero HUD 確保亮度/翻轉/型號立即生效
-            self.udp_broadcaster.send_data({
-                "timestamp": time.time(),
-                "hud_config": self.hud_config
-            })
+            # 即刻以精簡封包 + ACK 重試推送至 Pi Zero HUD，確保亮度/翻轉/型號生效
+            hud_cfg_payload = build_hud_payload(
+                timestamp=time.time(),
+                speed=0,
+                tilt=0,
+                speed_source="real",
+                hud_config=self.hud_config,
+                pi5_status="demo" if self.demo_mode else "online",
+                hud_status="online",
+            )
+            self.udp_broadcaster.send_data(hud_cfg_payload)
+            self._send_hud_command_async(dict(hud_cfg_payload))
         elif action == "set_exhibition":
             self.exhibition_mode = bool(data.get("enabled", True))
             if self.exhibition_mode:
@@ -308,14 +391,8 @@ class MainController:
                 "type": "exhibition_status",
                 "enabled": self.exhibition_mode
             }
-            self.bt_server.broadcast(resp)
-            if hasattr(self, 'ws_server') and self.ws_server:
-                try:
-                    loop = asyncio.get_running_loop()
-                    loop.create_task(self.ws_server.broadcast(resp))
-                except RuntimeError:
-                    pass
-            self.bt_server.broadcast({
+            self.broadcast_to_clients(resp)
+            self.broadcast_to_clients({
                 "type": "notification",
                 "level": "info",
                 "title": "展覽演示模式",
@@ -327,38 +404,41 @@ class MainController:
             target = data.get("target")
             if target == "pi5":
                 print("[COMMAND] 電源管理：主機 Pi 5 正準備關機...")
-                self.bt_server.broadcast({
+                self.broadcast_to_clients({
                     "type": "notification",
                     "level": "warning",
                     "title": "系統電源管理",
                     "message": "主機 Pi 5 正在安全關機..."
                 })
-                def _do_pi5_shutdown():
-                    time.sleep(1.0)
-                    try:
-                        os.system("sync")
-                    except Exception:
-                        pass
-                    cmds = [
-                        "sudo /bin/systemctl poweroff",
-                        "sudo /sbin/poweroff",
-                        "sudo /sbin/shutdown -h now",
-                        "sudo shutdown -h now",
-                        "systemctl poweroff"
-                    ]
-                    for cmd in cmds:
+                if os.name == 'nt':
+                    print("[COMMAND] [SIM] Windows 環境模擬 Pi 5 關機（未執行系統 poweroff）")
+                else:
+                    def _do_pi5_shutdown():
+                        time.sleep(1.0)
                         try:
-                            ret = subprocess.run(cmd, shell=True, timeout=3)
-                            if ret.returncode == 0:
-                                break
+                            os.system("sync")
                         except Exception:
                             pass
-                threading.Thread(target=_do_pi5_shutdown, daemon=True).start()
+                        cmds = [
+                            "sudo /bin/systemctl poweroff",
+                            "sudo /sbin/poweroff",
+                            "sudo /sbin/shutdown -h now",
+                            "sudo shutdown -h now",
+                            "systemctl poweroff"
+                        ]
+                        for cmd in cmds:
+                            try:
+                                ret = subprocess.run(cmd, shell=True, timeout=3)
+                                if ret.returncode == 0:
+                                    break
+                            except Exception:
+                                pass
+                    threading.Thread(target=_do_pi5_shutdown, daemon=True).start()
             elif target == "pizero":
                 print("[COMMAND] 電源管理：正在向 Pi Zero HUD 發送關機指令...")
                 if hasattr(self, 'udp_broadcaster') and self.udp_broadcaster:
-                    self.udp_broadcaster.send_immediate({"system_command": "shutdown"}, count=8)
-                self.bt_server.broadcast({
+                    self._send_hud_command_async({"system_command": "shutdown"})
+                self.broadcast_to_clients({
                     "type": "notification",
                     "level": "warning",
                     "title": "系統電源管理",
@@ -399,11 +479,11 @@ class MainController:
                 except Exception:
                     pass
             res = self.trip_logger.start_trip(label, trip_id=trip_id, timestamp_str=timestamp_str, metadata=trip_metadata)
-            self.bt_server.broadcast({
+            self.broadcast_to_clients({
                 "type": "trip_status",
                 "status": res
             })
-            self.bt_server.broadcast({
+            self.broadcast_to_clients({
                 "type": "notification",
                 "level": "info",
                 "title": "📊 路測記錄已啟動",
@@ -411,20 +491,11 @@ class MainController:
             })
         elif action == "stop_trip_log":
             summary = self.trip_logger.stop_trip()
-            self.bt_server.broadcast({
+            self.broadcast_to_clients({
                 "type": "trip_summary",
                 "summary": summary
             })
-            if hasattr(self, 'ws_server') and self.ws_server:
-                try:
-                    loop = asyncio.get_running_loop()
-                    loop.create_task(self.ws_server.broadcast({
-                        "type": "trip_summary",
-                        "summary": summary
-                    }))
-                except RuntimeError:
-                    pass
-            self.bt_server.broadcast({
+            self.broadcast_to_clients({
                 "type": "notification",
                 "level": "success",
                 "title": "✅ 路測記錄完成",
@@ -432,7 +503,7 @@ class MainController:
             })
         elif action == "get_trip_logs":
             trips = self.trip_logger.list_trips()
-            self.bt_server.broadcast({
+            self.broadcast_to_clients({
                 "type": "trip_logs_list",
                 "trips": trips
             })
@@ -535,13 +606,7 @@ class MainController:
                 "online": not is_offline,
                 "fallback": is_fallback_view
             }
-            self.bt_server.broadcast(calib_payload)
-            if hasattr(self, 'ws_server') and self.ws_server:
-                try:
-                    loop = asyncio.get_running_loop()
-                    loop.create_task(self.ws_server.broadcast(calib_payload))
-                except RuntimeError:
-                    pass
+            self.broadcast_to_clients(calib_payload)
         elif action == "test_hud_pulse":
             # 向安全帽 HUD 發送動態測試訊號 (時速 88 -> 左右盲點 -> 致命反白)，供安裝微調視角
             def _pulse_worker():
@@ -552,26 +617,23 @@ class MainController:
                     (30, 0, {"direction": "rear", "level": "danger", "dist": 2.8, "class_name": "CAR"})
                 ]
                 for spd, tilt, warn in test_seq:
-                    p = {
-                        "timestamp": time.time(),
-                        "speed": spd,
-                        "tilt": tilt,
-                        "speed_source": "test",
-                        "warning": warn,
-                        "radar_targets": [],
-                        "ai_results": [],
-                        "pi5_log": [],
-                        "system": {"pi5_status": "online", "hud_status": "online", "cpu": 15, "mem": 30, "temp": 42},
-                        "recording": {"is_recording": False, "duration": 0},
-                        "trip": self.trip_logger.get_status(),
-                        "hud_config": self.hud_config,
-                        "app_data": {},
-                        "alert": 1 if warn and warn.get("level") == "danger" else 0
-                    }
+                    p = build_hud_payload(
+                        timestamp=time.time(),
+                        speed=spd,
+                        tilt=tilt,
+                        speed_source="test",
+                        warning=warn,
+                        alert=1 if warn and warn.get("level") == "danger" else 0,
+                        hud_config=self.hud_config,
+                        pi5_status="online",
+                        hud_status="online",
+                        cpu=15,
+                        temp=42,
+                    )
                     self.udp_broadcaster.send_data(p)
                     time.sleep(1.2)
             threading.Thread(target=_pulse_worker, daemon=True).start()
-            self.bt_server.broadcast({
+            self.broadcast_to_clients({
                 "type": "notification",
                 "level": "success",
                 "title": "HUD 測試",
@@ -865,11 +927,13 @@ class MainController:
         系統主迴圈。
         """
         self.running = True
+        self._loop = asyncio.get_running_loop()
         print("V.I.S.O.R. Main Controller Started.")
         
         self.reader_rear.start()
         if self.reader_front:
             self.reader_front.start()
+        self._check_duplicate_camera_sources()
         self.udp_listener.start()
         self.bt_server.start()
         
@@ -924,7 +988,7 @@ class MainController:
                         if tilt_diff > 10.0:
                             filename = self.recorder.trigger_event()
                             if filename:
-                                await self.ws_server.broadcast({
+                                self.broadcast_to_clients({
                                     "type": "notification",
                                     "title": "哨兵模式警報",
                                     "message": f"偵測到異常震動！影像已存檔：{os.path.basename(filename)}",
@@ -988,7 +1052,20 @@ class MainController:
                             "app_data": getattr(self, 'app_data', {}),
                             "alert": 0
                         }
-                        self.udp_broadcaster.send_data(payload)
+                        hud_payload = build_hud_payload(
+                            timestamp=payload["timestamp"],
+                            speed=active_speed,
+                            tilt=active_tilt,
+                            speed_source=speed_source,
+                            warning=None,
+                            alert=0,
+                            hud_config=self.hud_config,
+                            pi5_status=payload["system"]["pi5_status"],
+                            hud_status=payload["system"]["hud_status"],
+                            cpu=payload["system"]["cpu"],
+                            temp=payload["system"]["temp"],
+                        )
+                        self.udp_broadcaster.send_data(hud_payload)
                         # 藍牙通道專用精簡遙測（排除車道線、日誌陣列，確保 RFCOMM 頻寬健康）
                         bt_payload = {
                             "timestamp": payload["timestamp"],
@@ -1121,27 +1198,21 @@ class MainController:
                         })
                     
                     # 4. Broadcast
-                    # 專為 Pi Zero 1.3" OLED HUD 打造的極致輕量化 UDP 封包 (<250 bytes，100% 避免 Wi-Fi MTU 分片丟包與卡頓)
-                    hud_payload = {
-                        "timestamp": now,
-                        "speed": round(active_speed, 1),
-                        "tilt": round(active_tilt, 1),
-                        "speed_source": speed_source,
-                        "warning": warning,
-                        "alert": 1 if warning and warning.get("level") == "danger" else 0,
-                        "app_data": {
-                            "speed": round(active_speed, 1),
-                            "tilt": round(active_tilt, 1),
-                            "cameraAlert": cam_alert_override or merged_app_data.get("cameraAlert")
-                        },
-                        "hud_config": self.hud_config,
-                        "system": {
-                            "pi5_status": "online",
-                            "hud_status": "online" if hud_online else "offline",
-                            "cpu": payload["system"]["cpu"],
-                            "temp": payload["system"]["temp"]
-                        }
-                    }
+                    # 專為 Pi Zero 1.3" OLED HUD 打造的極致輕量化 UDP 封包 (<512 bytes，100% 避免 Wi-Fi MTU 分片丟包與卡頓)
+                    hud_payload = build_hud_payload(
+                        timestamp=now,
+                        speed=active_speed,
+                        tilt=active_tilt,
+                        speed_source=speed_source,
+                        warning=warning,
+                        alert=1 if warning and warning.get("level") == "danger" else 0,
+                        hud_config=self.hud_config,
+                        camera_alert=cam_alert_override or merged_app_data.get("cameraAlert"),
+                        pi5_status="online",
+                        hud_status="online" if hud_online else "offline",
+                        cpu=payload["system"]["cpu"],
+                        temp=payload["system"]["temp"],
+                    )
                     self.udp_broadcaster.send_data(hud_payload)
                     await self.ws_server.broadcast(payload)
                     # 藍牙 SPP 專屬輕量遙測（去除數 KB 的車道線多項式與冗餘 AI 標籤，極速抗斷）
@@ -1217,9 +1288,15 @@ if __name__ == "__main__":
     parser.add_argument("--demo", action="store_true", help="Enable Demo Mode (Loops videos and simulated sensors)")
     parser.add_argument("--exhibition", action="store_true", help="Enable Exhibition Demo Mode (Loops 32-sec scenario for HUD & App)")
     parser.add_argument("--source", type=str, help="Override video source (file path, stream URL, or camera index)")
+    parser.add_argument("--hud-host", type=str, default=None, help="Target HUD host/IP for direct UDP unicast (e.g. 127.0.0.1)")
     parser.add_argument("--visual", action="store_true", help="Show local CV2 window on Pi 5 screen")
     args = parser.parse_args()
     
-    controller = MainController(video_source=args.source, demo_mode=args.demo, exhibition_mode=args.exhibition)
+    controller = MainController(
+        video_source=args.source,
+        demo_mode=args.demo,
+        exhibition_mode=args.exhibition,
+        hud_host=args.hud_host,
+    )
     controller.show_visual = args.visual
     controller.start()

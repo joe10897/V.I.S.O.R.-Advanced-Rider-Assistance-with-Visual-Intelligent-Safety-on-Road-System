@@ -1,22 +1,26 @@
 import json
+import os
+import queue
+import socket
+import subprocess
 import threading
 import time
-import socket
-import queue
-import os
-import subprocess
+
+from visor_protocol import is_priority_bt_packet
+
 
 class VisorBluetoothServer:
     """
-    V.I.S.O.R. 原生藍牙通訊伺服器 (Native RFCOMM / SPP) - 強化抗斷訊與零執行緒洩漏架構
-    1. 指令佇列化非同步執行 (Command Queue Worker)：
-       徹底杜絕過去每秒 4 次建立系統 OS 執行緒 (4Hz telemetry_sync)，運行 10 分鐘產生 2,400+ 執行緒導致 Linux 核心資源耗盡 (Thread Exhaustion / Resource temporarily unavailable) 之嚴重缺陷。
-    2. 原子化分塊傳輸與硬體防堵塞 (Atomic Chunking & Congestion Watchdog)：
-       512 位元組平滑分塊寫入，若傳輸逾時具備健全回退機制，確保換行符號完整閉合，杜絕 JSON 粘包損壞。
-       若連續逾時具備自我復原重置能力。
-    3. 遙測平滑限速與高優先級插隊：
-       一般遙測平滑限速約 4.5Hz，避免擠爆 RFCOMM 基頻緩衝區；快照與校正畫面則以最高優先級即時推播。
+    V.I.S.O.R. 原生藍牙通訊伺服器 (Native RFCOMM / SPP) - V2 強化抗斷訊與零阻塞架構
+    1. 雙佇列隔離 (priority_queue / send_queue)：
+       一般遙測永遠無法擠掉高優先級回應 (pong / trip_summary / notification / snapshot_* / alert==1)。
+    2. 零阻塞廣播 (put_nowait) 與事件喚醒發送：
+       高優先級封包永遠優先被 _send_worker 排空發送。
+    3. 連線逾時狀態重置與健康計數器：
+       每次新連線 accept 與逾時斷線例外處理皆重置 consecutive_timeouts = 0，
+       並維護 tx_count / tx_errors / reconnect_count / last_rx_time。
     """
+
     def __init__(self, name="VISOR_Core", channel=1):
         self.name = name
         self.channel = channel
@@ -26,25 +30,43 @@ class VisorBluetoothServer:
         self.running = False
         self.client_connected = False
         self.command_callback = None
+
+        self.priority_queue = queue.Queue(maxsize=30)
         self.send_queue = queue.Queue(maxsize=30)
         self.command_queue = queue.Queue(maxsize=30)
+        self._tx_event = threading.Event()
+        self._state_lock = threading.Lock()
+
         self.receiver_thread = None
         self.sender_thread = None
         self.cmd_worker_thread = None
+        self._bt_agent_proc = None
         self._last_telemetry_time = 0.0
+
+        # Health & diagnostics counters
+        self.consecutive_timeouts = 0
+        self.tx_count = 0
+        self.tx_errors = 0
+        self.reconnect_count = 0
+        self.last_rx_time = 0.0
+        self._has_connected_once = False
 
     def start(self):
         print(f"[INFO] 啟動原生藍牙 RFCOMM 伺服器 (頻道 {self.channel}, 名稱: {self.name})...")
-        
+
         # 確保免螢幕自動配對代理人運行 (無接螢幕時自動批准配對碼，支援 Pixel 7a 等新手機)
         try:
             base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             agent_path = os.path.join(base_dir, "visor_bt_agent.py")
             if os.path.exists(agent_path):
-                subprocess.Popen(["python3", agent_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self._bt_agent_proc = subprocess.Popen(
+                    ["python3", agent_path],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
                 print("[BT] 藍牙免螢幕自動配對代理人已在背景運作 (NoInputNoOutput)")
         except Exception:
-            pass
+            self._bt_agent_proc = None
 
         self.running = True
         self.cmd_worker_thread = threading.Thread(target=self._command_worker, daemon=True)
@@ -54,6 +76,17 @@ class VisorBluetoothServer:
         self.sender_thread = threading.Thread(target=self._send_worker, daemon=True)
         self.sender_thread.start()
 
+    def _drain_queue(self, q: queue.Queue):
+        while not q.empty():
+            try:
+                q.get_nowait()
+            except queue.Empty:
+                break
+
+    def _reset_consecutive_timeouts(self):
+        with self._state_lock:
+            self.consecutive_timeouts = 0
+
     def _command_worker(self):
         """專屬單一指令工作執行緒：依序非同步處理手機指令，完全不建立額外系統執行緒"""
         while self.running:
@@ -61,24 +94,40 @@ class VisorBluetoothServer:
                 cmd = self.command_queue.get(timeout=0.5)
             except queue.Empty:
                 continue
-            
+
             try:
                 if self.command_callback:
                     self.command_callback(cmd)
             except Exception as e:
                 print(f"[BT] 指令執行異常: {e}")
 
+    def _on_client_accepted(self, client_sock, client_info):
+        """Reset per-session state whenever a new RFCOMM client connects."""
+        with self._state_lock:
+            self.consecutive_timeouts = 0
+            if self._has_connected_once:
+                self.reconnect_count += 1
+            else:
+                self._has_connected_once = True
+            self.client_sock = client_sock
+            self.client_addr = client_info
+            self.client_connected = True
+
     def _run_server(self):
         while self.running:
             try:
-                if hasattr(socket, 'AF_BLUETOOTH') and hasattr(socket, 'BTPROTO_RFCOMM'):
+                if hasattr(socket, "AF_BLUETOOTH") and hasattr(socket, "BTPROTO_RFCOMM"):
                     if self.server_sock:
-                        try: self.server_sock.close()
-                        except: pass
+                        try:
+                            self.server_sock.close()
+                        except Exception:
+                            pass
 
-                    self.server_sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+                    self.server_sock = socket.socket(
+                        socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM
+                    )
                     self.server_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                    
+
                     bind_addr = "00:00:00:00:00:00"
                     bound = False
                     for ch in [self.channel, 1, 2, 3]:
@@ -88,11 +137,10 @@ class VisorBluetoothServer:
                             bound = True
                             break
                         except OSError as b_err:
-                            if b_err.errno == 98: # Address already in use
+                            if b_err.errno == 98:  # Address already in use
                                 time.sleep(0.5)
                                 continue
-                            else:
-                                raise b_err
+                            raise b_err
 
                     if not bound:
                         time.sleep(1.5)
@@ -104,10 +152,8 @@ class VisorBluetoothServer:
                     while self.running:
                         try:
                             client_sock, client_info = self.server_sock.accept()
-                            self.client_sock = client_sock
-                            self.client_addr = client_info
-                            self.client_sock.settimeout(2.0)
-                            self.client_connected = True
+                            client_sock.settimeout(2.0)
+                            self._on_client_accepted(client_sock, client_info)
                             print(f"[BT] 📱 手機已透過藍牙連線！裝置位址: {client_info}")
 
                             buffer = ""
@@ -116,18 +162,20 @@ class VisorBluetoothServer:
                                     data = self.client_sock.recv(1024)
                                     if not data:
                                         break
-                                    buffer += data.decode('utf-8', errors='replace')
-                                    lines = buffer.split('\n')
+                                    self.last_rx_time = time.time()
+                                    buffer += data.decode("utf-8", errors="replace")
+                                    lines = buffer.split("\n")
                                     buffer = lines.pop()
                                     for line in lines:
                                         line = line.strip()
                                         if line and self.command_callback:
                                             try:
                                                 parsed = json.loads(line)
-                                                # 推入單一指令工作佇列，杜絕頻繁 thread 建立導致系統當機
                                                 if self.command_queue.full():
-                                                    try: self.command_queue.get_nowait()
-                                                    except queue.Empty: pass
+                                                    try:
+                                                        self.command_queue.get_nowait()
+                                                    except queue.Empty:
+                                                        pass
                                                 self.command_queue.put_nowait(parsed)
                                             except Exception as parse_e:
                                                 print(f"[BT] 指令格式錯誤: {parse_e}")
@@ -142,8 +190,10 @@ class VisorBluetoothServer:
                             print("[BT] 手機藍牙連線已斷開。")
                             self.client_connected = False
                             try:
-                                if self.client_sock: self.client_sock.close()
-                            except Exception: pass
+                                if self.client_sock:
+                                    self.client_sock.close()
+                            except Exception:
+                                pass
                             self.client_sock = None
                         except Exception:
                             if self.running:
@@ -156,106 +206,142 @@ class VisorBluetoothServer:
                 if self.running:
                     time.sleep(2)
 
+    def _next_outbound_payload(self):
+        """Always drain priority_queue before send_queue."""
+        self._tx_event.clear()
+        try:
+            return self.priority_queue.get_nowait()
+        except queue.Empty:
+            pass
+        try:
+            return self.send_queue.get_nowait()
+        except queue.Empty:
+            return None
+
     def _send_worker(self):
-        """專屬後台發送執行緒，負責將佇列中的資料安全發送至藍牙 Socket"""
-        consecutive_timeouts = 0
+        """專屬後台發送執行緒，優先排空高優先級佇列再發送一般遙測"""
         while self.running:
-            try:
-                payload = self.send_queue.get(timeout=0.2)
-            except queue.Empty:
+            payload = self._next_outbound_payload()
+            if payload is None:
+                self._tx_event.wait(timeout=0.1)
                 continue
 
-            if self.client_connected and self.client_sock:
+            sock = self.client_sock
+            if self.client_connected and sock:
+                packet_failed = False
                 try:
-                    data = (json.dumps(payload) + "\n").encode('utf-8')
+                    data = (json.dumps(payload) + "\n").encode("utf-8")
                     chunk_size = 512
                     total_sent = 0
                     start_tx = time.time()
-                    
+
                     while total_sent < len(data) and self.client_connected:
                         try:
-                            sent = self.client_sock.send(data[total_sent:total_sent + chunk_size])
+                            sent = sock.send(data[total_sent:total_sent + chunk_size])
                             if sent == 0:
                                 raise ConnectionResetError("BT socket sent 0 bytes")
                             total_sent += sent
-                            consecutive_timeouts = 0
+                            self._reset_consecutive_timeouts()
                             if len(data) > 1024:
-                                time.sleep(0.003) # 釋放時間槽讓 RFCOMM 緩衝區平滑清空
+                                time.sleep(0.003)  # 釋放時間槽讓 RFCOMM 緩衝區平滑清空
                         except (socket.timeout, TimeoutError):
-                            # 單次 chunk 逾時：檢查總傳輸時間是否已超標 (> 2.5 秒)
                             if time.time() - start_tx > 2.5:
-                                consecutive_timeouts += 1
-                                print(f"[BT] 單封包傳輸嚴重堵塞 (>2.5s)，補齊換行符號以維持封包分界")
+                                packet_failed = True
+                                with self._state_lock:
+                                    self.consecutive_timeouts += 1
+                                    timeouts = self.consecutive_timeouts
+                                self.tx_errors += 1
+                                print(f"[BT] 單封包傳輸嚴重堵塞 (>2.5s)，補齊換行符號以維持封包分界 (連續 {timeouts} 次)")
                                 try:
-                                    self.client_sock.send(b"\n")
+                                    sock.send(b"\n")
                                 except Exception:
                                     pass
                                 break
                             time.sleep(0.01)
                             continue
 
-                    if consecutive_timeouts >= 3:
-                        print(f"[BT] 藍牙連續發送逾時 {consecutive_timeouts} 次，鏈路死結，主動重置連線")
+                    if not packet_failed and total_sent == len(data):
+                        self.tx_count += 1
+
+                    with self._state_lock:
+                        timeouts = self.consecutive_timeouts
+                    if timeouts >= 3:
+                        print(f"[BT] 藍牙連續發送逾時 {timeouts} 次，鏈路死結，主動重置連線")
                         raise TimeoutError("Consecutive RFCOMM timeouts")
 
                 except Exception as tx_e:
                     print(f"[BT] 發送封包中斷或逾時: {tx_e}")
+                    if not packet_failed:
+                        self.tx_errors += 1
+                    # Reset timeout counter on disconnect so next client starts clean
+                    self._reset_consecutive_timeouts()
                     self.client_connected = False
                     try:
-                        if self.client_sock: self.client_sock.close()
-                    except Exception: pass
+                        if self.client_sock:
+                            self.client_sock.close()
+                    except Exception:
+                        pass
                     self.client_sock = None
-                    # 清理積壓佇列
-                    while not self.send_queue.empty():
-                        try: self.send_queue.get_nowait()
-                        except: break
+                    self._drain_queue(self.priority_queue)
+                    self._drain_queue(self.send_queue)
 
     def broadcast(self, payload):
         """
-        零阻塞廣播：將封包推入非同步佇列，0ms 立即返回
+        嚴格零阻塞廣播：將封包推入對應優先級佇列，永不等待鎖或佇列空間
         """
+        if not isinstance(payload, dict):
+            return
         if not self.client_connected:
             return
 
-        is_priority = payload.get("type") in [
-            "snapshot_list", "snapshot_image", "calibration_frame", 
-            "trip_summary", "trip_status", "trip_logs_list", "notification", "pong"
-        ] or payload.get("alert") == 1
-        
-        # 針對藍牙 SPP 頻寬進行遙測平滑限速 (約 4.5Hz)，高優先級通知、校正圖與照片則 100% 立即發送
+        is_priority = is_priority_bt_packet(payload)
+
+        # 針對藍牙 SPP 頻寬進行遙測平滑限速 (約 4.5Hz)，高優先級通知、校正圖與照片則 100% 立即排入
         if not is_priority:
             now = time.time()
             if now - self._last_telemetry_time < 0.22:
                 return
             self._last_telemetry_time = now
 
+        target_q = self.priority_queue if is_priority else self.send_queue
         try:
-            if is_priority:
-                # 高優先級封包 (照片、校正圖、通知) 確保推入；若佇列滿則擠掉最舊的一筆一般遙測
-                if self.send_queue.full():
-                    try:
-                        self.send_queue.get_nowait()
-                    except queue.Empty:
-                        pass
-                self.send_queue.put(payload, timeout=0.1)
-            else:
-                # 一般遙測：佇列滿時直接替換最舊的一筆，絕不阻塞
-                if self.send_queue.full():
-                    try:
-                        self.send_queue.get_nowait()
-                    except queue.Empty:
-                        pass
-                self.send_queue.put_nowait(payload)
+            if target_q.full():
+                try:
+                    target_q.get_nowait()
+                except queue.Empty:
+                    pass
+            target_q.put_nowait(payload)
+            self._tx_event.set()
+        except queue.Full:
+            pass
         except Exception:
             pass
 
     def stop(self):
         self.running = False
         self.client_connected = False
+        self._tx_event.set()
+        if self._bt_agent_proc is not None:
+            try:
+                if self._bt_agent_proc.poll() is None:
+                    self._bt_agent_proc.terminate()
+                    try:
+                        self._bt_agent_proc.wait(timeout=2.0)
+                    except subprocess.TimeoutExpired:
+                        self._bt_agent_proc.kill()
+            except Exception:
+                pass
+            self._bt_agent_proc = None
         if self.client_sock:
-            try: self.client_sock.close()
-            except: pass
+            try:
+                self.client_sock.close()
+            except Exception:
+                pass
+            self.client_sock = None
         if self.server_sock:
-            try: self.server_sock.close()
-            except: pass
+            try:
+                self.server_sock.close()
+            except Exception:
+                pass
+            self.server_sock = None
         print("[INFO] 藍牙伺服器已停止。")
