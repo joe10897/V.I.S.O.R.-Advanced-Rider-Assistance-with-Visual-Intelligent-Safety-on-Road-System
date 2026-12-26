@@ -69,6 +69,7 @@ class TripLogger:
         }
 
         self.lock = threading.Lock()
+        self._data_event = threading.Event()
 
         # 啟動後台寫入執行緒
         self.running = True
@@ -433,30 +434,37 @@ class TripLogger:
 
         try:
             self.log_queue.put_nowait(row)
+            self._data_event.set()
         except queue.Full:
             pass  # 佇列滿載時丟棄舊點以保障主系統安全
 
     def _write_worker(self):
         """
-        後台專屬寫入執行緒：每隔 0.5~1 秒將佇列中的數據平滑批次寫入硬碟
+        後台專屬寫入執行緒：每隔 0.5 秒或收到新資料時，在鎖保護下將佇列平滑批次寫入硬碟
         """
-        batch = []
         while self.running:
-            try:
-                row = self.log_queue.get(timeout=0.5)
-                batch.append(row)
-            except queue.Empty:
-                pass
+            self._data_event.wait(timeout=0.5)
+            self._data_event.clear()
 
-            # 批次寫入硬碟
-            if batch and self.csv_file and not self.csv_file.closed:
-                try:
-                    for r in batch:
+            with self.lock:
+                if not self.csv_file or self.csv_file.closed or not self.csv_writer:
+                    continue
+                wrote = False
+                while not self.log_queue.empty():
+                    try:
+                        r = self.log_queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    try:
                         self.csv_writer.writerow(r)
-                    self.csv_file.flush()
-                except Exception as e:
-                    print(f"[TRIP_LOGGER ERROR] 批次寫入失敗: {e}")
-                batch.clear()
+                        wrote = True
+                    except Exception as e:
+                        print(f"[TRIP_LOGGER ERROR] 批次寫入失敗: {e}")
+                if wrote:
+                    try:
+                        self.csv_file.flush()
+                    except Exception as e:
+                        print(f"[TRIP_LOGGER ERROR] 刷新檔案失敗: {e}")
 
     def _generate_thesis_markdown_report(self, summary: Dict[str, Any]) -> str:
         """
@@ -503,8 +511,8 @@ class TripLogger:
 | **最高行車時速 (Max Cruising Speed)** | {summary.get("max_speed_kmh", 0)} km/h | GPS 衛星瞬時速度量測 |
 | **有效行駛均速 (Moving Avg Speed)** | {summary.get("avg_moving_speed_kmh", 0)} km/h | 排除停等紅燈與怠速 (時速 ≥ 3 km/h) 之實際巡航均速 |
 | **全歷程平均時速 (Overall Avg Speed)** | {summary.get("avg_speed_kmh", 0)} km/h | 包含停等紅燈與怠速之全程綜合均速 |
-| **平均推論幀率 (Inference FPS)** | {summary.get("avg_fps", 22.4)} FPS | 雙鏡頭交錯 Ping-Pong 邊緣運算 |
-| **端到端感知延遲 (Latency)** | {summary.get("avg_latency_ms", 44.6)} ms | 影像擷取 + YOLOv26 + 空間幾何投影 |
+| **平均推論幀率 (Inference FPS)** | {summary.get("avg_fps", 0.0)} FPS | 雙鏡頭交錯 Ping-Pong 邊緣運算 |
+| **端到端感知延遲 (Latency)** | {summary.get("avg_latency_ms", 0.0)} ms | 影像擷取 + YOLOv26 + 空間幾何投影 |
 | **最近遭遇威脅間距 (Min Threat Dist)** | {summary.get("min_threat_dist_m", 0.0)} m | 最近車輛逼近之空間測距估算 |
 
 ---
@@ -600,11 +608,12 @@ class TripLogger:
                 except Exception:
                     pass
                 self.csv_file = None
+                self.csv_writer = None
 
             avg_speed = round(self.speed_sum / max(1, self.total_records), 1)
             avg_moving_speed = round(self.moving_speed_sum / max(1, self.moving_speed_records), 1) if self.moving_speed_records > 0 else avg_speed
-            avg_fps = round(self.fps_sum / max(1, self.fps_records), 1) if self.fps_records > 0 else 22.4
-            avg_latency = round(1000.0 / avg_fps, 1) if avg_fps > 0 else 44.6
+            avg_fps = round(self.fps_sum / self.fps_records, 1) if self.fps_records > 0 else 0.0
+            avg_latency = round(1000.0 / avg_fps, 1) if avg_fps > 0 else 0.0
             avg_distance = round(self.dist_sum / max(1, self.dist_count), 2) if self.dist_count > 0 else 0.0
             min_threat = round(self.min_threat_dist, 2) if self.min_threat_dist < 990 else 0.0
             traffic_density = round(self.det_total_count / max(1, self.total_records), 2)
@@ -629,14 +638,15 @@ class TripLogger:
                 "max_speed_kmh": round(self.max_speed, 1),
                 "avg_speed_kmh": avg_speed,
                 "avg_moving_speed_kmh": avg_moving_speed,
-                # 預警次數
+                # 預警次數 (FCW + BSD 不重複計入 danger)
                 "events_danger": self.event_danger_count,
                 "events_fcw": self.event_fcw_count,
                 "events_bsd": self.event_bsd_count,
                 "bsd_alerts": self.event_bsd_count,
                 "fcw_alerts": self.event_fcw_count,
+                "danger_alerts": self.event_danger_count,
                 "rcw_alerts": self.event_danger_count,
-                "total_alerts": self.event_fcw_count + self.event_bsd_count + self.event_danger_count,
+                "total_alerts": self.event_fcw_count + self.event_bsd_count,
                 # 論文專用實證感知數據 (Thesis Perception Big Data)
                 "total_detections": self.det_total_count,
                 "det_scooters": self.det_scooters,
@@ -694,6 +704,10 @@ class TripLogger:
                 "records_count": self.total_records,
                 "max_speed_kmh": round(self.max_speed, 1),
                 "events_count": self.event_fcw_count + self.event_bsd_count,
+                "total_alerts": self.event_fcw_count + self.event_bsd_count,
+                "fcw_alerts": self.event_fcw_count,
+                "bsd_alerts": self.event_bsd_count,
+                "danger_alerts": self.event_danger_count,
                 "total_detections": self.det_total_count,
                 "det_scooters": self.det_scooters,
                 "det_cars": self.det_cars
@@ -704,8 +718,10 @@ class TripLogger:
         trips = []
         try:
             for f in sorted(os.listdir(self.output_dir), reverse=True):
-                if f.startswith("trip_") and f.endswith(".csv"):
+                if f.endswith(".csv"):
                     p = os.path.join(self.output_dir, f)
+                    if not os.path.isfile(p):
+                        continue
                     st = os.stat(p)
                     trips.append({
                         "name": f,
@@ -719,4 +735,5 @@ class TripLogger:
     def cleanup(self):
         self.stop_trip()
         self.running = False
+        self._data_event.set()
 

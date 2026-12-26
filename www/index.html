@@ -624,11 +624,20 @@
         };
 
         const playWarningSound = async (type = 'warning', repeat = 1) => {
-            if (window._visorIsMuted) return; // 檢查全域靜音狀態
+            if (type !== 'silent' && window._visorIsMuted) return; // 檢查全域靜音狀態
             try {
                 const ctx = initAudioContext();
                 if (!ctx) return;
                 if (ctx.state === 'suspended') await ctx.resume();
+
+                if (type === 'silent') {
+                    const buffer = ctx.createBuffer(1, 1, 22050);
+                    const source = ctx.createBufferSource();
+                    source.buffer = buffer;
+                    source.connect(ctx.destination);
+                    source.start(0);
+                    return;
+                }
 
                 const playOnce = (timeOffset) => {
                     const oscillator = ctx.createOscillator();
@@ -3796,7 +3805,12 @@
             }, [darkMode]);
             const socketRef = useRef(null);
             const btRef = useRef(null); // Tracks active Bluetooth connection
+            const wsConnectedRef = useRef(false);
+            const btConnectedRef = useRef(false);
+            const btConnectingRef = useRef(false);
+            const btReconnectTimerRef = useRef(null);
             const btWriteErrCountRef = useRef(0);
+            const lastWsRxTimeRef = useRef(0);
             const lastBtRxTimeRef = useRef(Date.now());
             const isWizardLoadingRef = useRef(false);
             const lastCalibReqTimeRef = useRef(0);
@@ -5347,32 +5361,126 @@
 
             // 在你的手機 App index.html 中加入以下邏輯
             useEffect(() => {
-                // --- 1. WebSocket 邏輯 ---
+                // --- 1. WebSocket 邏輯 (指數退避自動重連 + 5s 心跳) ---
                 let host = "192.168.4.1";
                 if (window.location.hostname && !['localhost', '127.0.0.1', '', '192.168.4.1'].includes(window.location.hostname)) {
                     host = window.location.hostname;
                 }
                 const socketUrl = `ws://${host}:8765`;
 
-                let socket;
-                let btConnected = false;
+                let unmounted = false;
+                let socket = null;
+                let wsReconnectTimer = null;
+                let wsPingTimer = null;
+                let wsBackoffMs = 1000;
 
-                try {
-                    socket = new WebSocket(socketUrl);
-                    socketRef.current = socket;
-                    socket.onopen = () => {
-                        setIsConnected(true);
-                        setSystemStatus(prev => ({ ...prev, pi5: true }));
-                        logToScreen("Neural Link: Wi-Fi Connected");
-                    };
-                    socket.onmessage = (event) => handleIncomingPayload(JSON.parse(event.data));
-                    socket.onclose = () => { if (!btConnected) setIsConnected(false); };
-                } catch (e) {
-                    console.error("WS Security Block:", e);
-                    logToScreen("Wi-Fi Blocked by Security (HTTPS)", true);
-                }
+                const syncConnectionState = () => {
+                    const anyConnected = wsConnectedRef.current || btConnectedRef.current;
+                    setIsConnected(anyConnected);
+                    setSystemStatus(prev => (prev.pi5 === anyConnected ? prev : { ...prev, pi5: anyConnected }));
+                };
+
+                const stopWsPing = () => {
+                    if (wsPingTimer) {
+                        clearInterval(wsPingTimer);
+                        wsPingTimer = null;
+                    }
+                };
+
+                const scheduleWsReconnect = () => {
+                    if (unmounted || wsReconnectTimer) return;
+                    const delay = wsBackoffMs;
+                    wsBackoffMs = Math.min(10000, wsBackoffMs * 2);
+                    wsReconnectTimer = setTimeout(() => {
+                        wsReconnectTimer = null;
+                        connectWebSocket();
+                    }, delay);
+                };
+
+                const connectWebSocket = () => {
+                    if (unmounted) return;
+                    if (wsReconnectTimer) {
+                        clearTimeout(wsReconnectTimer);
+                        wsReconnectTimer = null;
+                    }
+                    stopWsPing();
+                    if (socketRef.current) {
+                        const prevSocket = socketRef.current;
+                        prevSocket.onopen = null;
+                        prevSocket.onmessage = null;
+                        prevSocket.onerror = null;
+                        prevSocket.onclose = null;
+                        try { prevSocket.close(); } catch (_) {}
+                        socketRef.current = null;
+                    }
+                    try {
+                        socket = new WebSocket(socketUrl);
+                        socketRef.current = socket;
+                        const activeSocket = socket;
+                        activeSocket.onopen = () => {
+                            if (unmounted || socketRef.current !== activeSocket) {
+                                try { activeSocket.close(); } catch (_) {}
+                                return;
+                            }
+                            wsConnectedRef.current = true;
+                            lastWsRxTimeRef.current = Date.now();
+                            wsBackoffMs = 1000;
+                            syncConnectionState();
+                            logToScreen("Neural Link: Wi-Fi Connected");
+                            stopWsPing();
+                            wsPingTimer = setInterval(() => {
+                                if (unmounted) return;
+                                if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
+                                    try {
+                                        socketRef.current.send(JSON.stringify({ action: "ping" }));
+                                    } catch (_) {}
+                                }
+                            }, 5000);
+                        };
+                        activeSocket.onmessage = (event) => {
+                            if (unmounted || socketRef.current !== activeSocket) return;
+                            lastWsRxTimeRef.current = Date.now();
+                            try {
+                                const parsed = JSON.parse(event.data);
+                                handleIncomingPayload(parsed, 'ws');
+                            } catch (e) {
+                                console.warn("WS JSON parse error:", e);
+                            }
+                        };
+                        activeSocket.onerror = (err) => {
+                            console.warn("WS error:", err);
+                        };
+                        activeSocket.onclose = () => {
+                            if (socketRef.current !== activeSocket) return;
+                            stopWsPing();
+                            socketRef.current = null;
+                            wsConnectedRef.current = false;
+                            syncConnectionState();
+                            scheduleWsReconnect();
+                        };
+                    } catch (e) {
+                        console.error("WS Security Block:", e);
+                        logToScreen("Wi-Fi Blocked by Security (HTTPS)", true);
+                        wsConnectedRef.current = false;
+                        syncConnectionState();
+                        scheduleWsReconnect();
+                    }
+                };
+
+                connectWebSocket();
 
                 // --- 2. 藍牙 (Bluetooth Serial) 邏輯 ---
+
+                const scheduleBtReconnect = (delayMs) => {
+                    if (unmounted) return;
+                    if (btReconnectTimerRef.current) {
+                        clearTimeout(btReconnectTimerRef.current);
+                    }
+                    btReconnectTimerRef.current = setTimeout(() => {
+                        btReconnectTimerRef.current = null;
+                        startBluetoothLink();
+                    }, delayMs);
+                };
 
                 const initBluetooth = () => {
                     logToScreen("Starting Bluetooth Link...");
@@ -5385,118 +5493,161 @@
 
                 const startBluetoothLink = () => {
                     const attemptConnect = () => {
-                        if (btConnected) return;
+                        if (unmounted || btConnectedRef.current || btConnectingRef.current || !window.bluetoothSerial) return;
+                        if (btReconnectTimerRef.current) {
+                            clearTimeout(btReconnectTimerRef.current);
+                            btReconnectTimerRef.current = null;
+                        }
+                        btConnectingRef.current = true;
 
-                        window.bluetoothSerial.list((devices) => {
-                            if (devices.length === 0) {
-                                logToScreen("No paired devices found.");
-                            } else {
-                                const names = devices.map(d => d.name).join(", ");
-                                logToScreen("Paired: " + names);
-                            }
-
-                            const target = devices.find(d =>
-                                d.name.toLowerCase().includes('pi5') ||
-                                d.name.toLowerCase().includes('visor')
-                            );
-
-                            if (target) {
-                                const targetId = target.address || target.id;
-                                logToScreen("Linking to: " + (target.name || targetId));
-                                
-                                let hasNotifiedBt = false;
-                                const onLinkSuccess = () => {
-                                    if (btRef.current) return;
-                                    logToScreen("BT Link SUCCESS!");
-                                    btConnected = true;
-                                    btRef.current = window.bluetoothSerial;
-                                    btWriteErrCountRef.current = 0;
-                                    lastBtRxTimeRef.current = Date.now();
-                                    setIsConnected(true);
-                                    setSystemStatus(prev => ({ ...prev, pi5: true }));
-                                    if (!hasShownBtConnectToastRef.current) {
-                                        hasShownBtConnectToastRef.current = true;
-                                        addNotification('success', '藍牙神經鏈結建立', '已連線至 ' + (target.name || 'VISOR_Core'));
-                                    }
-                                    
-                                    window.bluetoothSerial.subscribe('\n', (data) => {
-                                        lastBtRxTimeRef.current = Date.now();
-                                        try { 
-                                            const trimmed = data.trim();
-                                            if (trimmed) handleIncomingPayload(JSON.parse(trimmed)); 
-                                        } catch (e) {
-                                            // 若發生分塊受損或語法錯誤，清空底層緩衝區避免粘包雪崩
-                                            if (window.bluetoothSerial && window.bluetoothSerial.clear) {
-                                                window.bluetoothSerial.clear(() => {}, () => {});
-                                            }
-                                        }
-                                    });
-                                };
-                                
-                                const onLinkFail = (err) => {
-                                    logToScreen("Link Failed: " + (err || 'Timeout'));
-                                    btConnected = false;
-                                    btRef.current = null;
-                                    setTimeout(attemptConnect, 3000);
-                                };
-
-                                if (window.bluetoothSerial.connectInsecure) {
-                                    window.bluetoothSerial.connectInsecure(targetId, onLinkSuccess, () => {
-                                        window.bluetoothSerial.connect(targetId, onLinkSuccess, onLinkFail);
-                                    });
-                                } else {
-                                    window.bluetoothSerial.connect(targetId, onLinkSuccess, onLinkFail);
+                        try {
+                            window.bluetoothSerial.list((devices) => {
+                                if (unmounted) {
+                                    btConnectingRef.current = false;
+                                    return;
                                 }
-                            } else {
-                                setTimeout(attemptConnect, 4000);
-                            }
-                        }, (err) => {
-                            logToScreen("List Err: " + err, true);
-                            setTimeout(attemptConnect, 5000);
-                        });
+                                if (devices.length === 0) {
+                                    logToScreen("No paired devices found.");
+                                } else {
+                                    const names = devices.map(d => d.name).join(", ");
+                                    logToScreen("Paired: " + names);
+                                }
+
+                                const target = devices.find(d =>
+                                    d.name && (
+                                        d.name.toLowerCase().includes('pi5') ||
+                                        d.name.toLowerCase().includes('visor')
+                                    )
+                                );
+
+                                if (target) {
+                                    const targetId = target.address || target.id;
+                                    logToScreen("Linking to: " + (target.name || targetId));
+
+                                    let settled = false;
+                                    const onLinkSuccess = () => {
+                                        if (unmounted) {
+                                            btConnectingRef.current = false;
+                                            return;
+                                        }
+                                        if (btRef.current || settled) return;
+                                        settled = true;
+                                        btConnectingRef.current = false;
+                                        logToScreen("BT Link SUCCESS!");
+                                        btConnectedRef.current = true;
+                                        btRef.current = window.bluetoothSerial;
+                                        btWriteErrCountRef.current = 0;
+                                        lastBtRxTimeRef.current = Date.now();
+                                        syncConnectionState();
+                                        if (!hasShownBtConnectToastRef.current) {
+                                            hasShownBtConnectToastRef.current = true;
+                                            addNotification('success', '藍牙神經鏈結建立', '已連線至 ' + (target.name || 'VISOR_Core'));
+                                        }
+
+                                        window.bluetoothSerial.subscribe('\n', (data) => {
+                                            lastBtRxTimeRef.current = Date.now();
+                                            try {
+                                                const trimmed = data.trim();
+                                                if (trimmed) handleIncomingPayload(JSON.parse(trimmed), 'bt');
+                                            } catch (e) {
+                                                // 若發生分塊受損或語法錯誤，清空底層緩衝區避免粘包雪崩
+                                                if (window.bluetoothSerial && window.bluetoothSerial.clear) {
+                                                    window.bluetoothSerial.clear(() => {}, () => {});
+                                                }
+                                            }
+                                        });
+                                    };
+
+                                    const onLinkFail = (err) => {
+                                        if (settled) return;
+                                        settled = true;
+                                        btConnectingRef.current = false;
+                                        btConnectedRef.current = false;
+                                        btRef.current = null;
+                                        syncConnectionState();
+                                        logToScreen("Link Failed: " + (err || 'Timeout'));
+                                        scheduleBtReconnect(3000);
+                                    };
+
+                                    try {
+                                        if (window.bluetoothSerial.connectInsecure) {
+                                            window.bluetoothSerial.connectInsecure(targetId, onLinkSuccess, () => {
+                                                if (unmounted || settled) {
+                                                    if (unmounted) btConnectingRef.current = false;
+                                                    return;
+                                                }
+                                                try {
+                                                    window.bluetoothSerial.connect(targetId, onLinkSuccess, onLinkFail);
+                                                } catch (e) {
+                                                    onLinkFail(e && e.message);
+                                                }
+                                            });
+                                        } else {
+                                            window.bluetoothSerial.connect(targetId, onLinkSuccess, onLinkFail);
+                                        }
+                                    } catch (e) {
+                                        onLinkFail(e && e.message);
+                                    }
+                                } else {
+                                    btConnectingRef.current = false;
+                                    scheduleBtReconnect(4000);
+                                }
+                            }, (err) => {
+                                btConnectingRef.current = false;
+                                logToScreen("List Err: " + err, true);
+                                scheduleBtReconnect(5000);
+                            });
+                        } catch (e) {
+                            btConnectingRef.current = false;
+                            logToScreen("List Err: " + (e && e.message), true);
+                            scheduleBtReconnect(5000);
+                        }
                     };
                     attemptConnect();
                 };
 
                 document.addEventListener("deviceready", initBluetooth, false);
-                setTimeout(() => {
-                    if (!window.cordova) logToScreen("Diag: window.cordova undefined");
+                const cordovaDiagTimer = setTimeout(() => {
+                    if (!unmounted && !window.cordova) logToScreen("Diag: window.cordova undefined");
                 }, 5000);
 
                 // 藍牙智能連線看門狗 (BT Rx Watchdog & Auto-Heal)
-                // 定期檢測接收活躍度：若連線中卻超過 6 秒無封包，主動發送 ping 心跳並清空原生緩衝；若超過 12 秒無任何回應，判定底層連線卡死，自動重新連線自癒
+                // 定期檢測接收活躍度：超過 6 秒無封包主動發送 ping 心跳 (絕不清空接收緩衝以免洗掉 pong)；超過 12 秒無回應則自動重連自癒
                 const rxWatchdog = setInterval(() => {
-                    if (!btConnected || !window.bluetoothSerial) return;
+                    if (unmounted || !btConnectedRef.current || !window.bluetoothSerial) return;
                     const idleMs = Date.now() - lastBtRxTimeRef.current;
                     if (idleMs > 6000 && idleMs <= 12000) {
                         sendPiCommand({ action: "ping" });
-                        if (window.bluetoothSerial.clear) {
-                            window.bluetoothSerial.clear(() => {}, () => {});
-                        }
                     } else if (idleMs > 12000) {
                         logToScreen("BT Link Silent >12s, Auto-Recovering...");
-                        btConnected = false;
+                        btConnectedRef.current = false;
+                        btConnectingRef.current = false;
                         btRef.current = null;
-                        setIsConnected(false);
-                        setSystemStatus(prev => ({ ...prev, pi5: false }));
+                        syncConnectionState();
                         try {
                             window.bluetoothSerial.unsubscribe(() => {}, () => {});
                             window.bluetoothSerial.disconnect(() => {
-                                setTimeout(startBluetoothLink, 1500);
+                                scheduleBtReconnect(1500);
                             }, () => {
-                                setTimeout(startBluetoothLink, 1500);
+                                scheduleBtReconnect(1500);
                             });
                         } catch (_) {
-                            setTimeout(startBluetoothLink, 1500);
+                            scheduleBtReconnect(1500);
                         }
                     }
                 }, 3000);
 
-                function handleIncomingPayload(data) {
-                    lastBtRxTimeRef.current = Date.now();
-                    setIsConnected(true);
+                function handleIncomingPayload(data, source = 'ws') {
+                    if (!data || typeof data !== 'object') return;
+                    if (source === 'bt') {
+                        lastBtRxTimeRef.current = Date.now();
+                        btConnectedRef.current = true;
+                    } else {
+                        lastWsRxTimeRef.current = Date.now();
+                        wsConnectedRef.current = true;
+                    }
+                    syncConnectionState();
                     if (data.type === 'pong') {
-                        setSystemStatus(prev => ({ ...prev, pi5: true }));
                         return;
                     }
                     if (data.system) {
@@ -5594,8 +5745,30 @@
                 }
 
                 return () => {
+                    unmounted = true;
+                    stopWsPing();
+                    if (wsReconnectTimer) {
+                        clearTimeout(wsReconnectTimer);
+                        wsReconnectTimer = null;
+                    }
+                    if (btReconnectTimerRef.current) {
+                        clearTimeout(btReconnectTimerRef.current);
+                        btReconnectTimerRef.current = null;
+                    }
+                    if (cordovaDiagTimer) clearTimeout(cordovaDiagTimer);
                     if (rxWatchdog) clearInterval(rxWatchdog);
-                    if (socket) socket.close();
+                    btConnectingRef.current = false;
+                    wsConnectedRef.current = false;
+                    btConnectedRef.current = false;
+                    const activeSocket = socketRef.current || socket;
+                    if (activeSocket) {
+                        activeSocket.onopen = null;
+                        activeSocket.onmessage = null;
+                        activeSocket.onerror = null;
+                        activeSocket.onclose = null;
+                        try { activeSocket.close(); } catch (_) {}
+                    }
+                    socketRef.current = null;
                     document.removeEventListener("deviceready", initBluetooth);
                 };
             }, []);
@@ -5604,7 +5777,15 @@
 
             // Effects
             useEffect(() => {
-                const unlockAudio = () => { initAudioContext().resume().then(() => { playWarningSound('silent'); document.removeEventListener('touchstart', unlockAudio); document.removeEventListener('click', unlockAudio); }); };
+                const unlockAudio = () => {
+                    const ctx = initAudioContext();
+                    if (!ctx) return;
+                    ctx.resume().then(() => {
+                        playWarningSound('silent');
+                        document.removeEventListener('touchstart', unlockAudio);
+                        document.removeEventListener('click', unlockAudio);
+                    }).catch(() => {});
+                };
                 document.addEventListener('touchstart', unlockAudio); document.addEventListener('click', unlockAudio);
                 // 自動載入上次儲存之全台測速資料或執行背景同步
                 const savedCamerasCsv = localStorage.getItem("visor_saved_cameras_csv");
