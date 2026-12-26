@@ -7,15 +7,34 @@ import os
 import sys
 import math
 
-from luma.core.interface.serial import i2c
-from luma.oled.device import sh1106, ssd1306
 from PIL import ImageFont, ImageDraw, Image
+
+try:
+    from hud.display_backend import (
+        DisplayBackend,
+        HeadlessOledBackend,
+        LumaOledBackend,
+        VirtualOledBackend,
+        SCREEN_W,
+        SCREEN_H,
+        VALID_MODELS,
+        validate_oled_model,
+    )
+except ImportError:
+    from display_backend import (
+        DisplayBackend,
+        HeadlessOledBackend,
+        LumaOledBackend,
+        VirtualOledBackend,
+        SCREEN_W,
+        SCREEN_H,
+        VALID_MODELS,
+        validate_oled_model,
+    )
 
 # ──────────────────────────────────────────────
 # Screen & Geometry Constants (128x64)
 # ──────────────────────────────────────────────
-SCREEN_W = 128
-SCREEN_H = 64
 
 # Direction indicator symbols
 ARROW = {
@@ -64,11 +83,26 @@ class HudClient:
       3. Heartbeat Thread: Status reporting back to Pi 5 on port 5006.
     """
 
-    def __init__(self, port=5005, target_fps=20, mirror=None, flip_v=None, rotate=None, model=None):
+    def __init__(
+        self,
+        port=5005,
+        target_fps=20,
+        mirror=None,
+        flip_v=None,
+        rotate=None,
+        model=None,
+        backend=None,
+        virtual_oled=False,
+        headless=False,
+        hb_port=5006,
+    ):
         self.port = port
+        self.hb_port = int(hb_port)
         self.target_fps = target_fps
         self.frame_interval = 1.0 / target_fps
         self.running = True
+        self.shutdown_requested = False
+        self._boot_time = time.time()
 
         # Orientation: Mirror & Vertical Flip (Defaults to True for optical HUD visor reflection)
         env_mirror = os.environ.get("HUD_MIRROR")
@@ -83,7 +117,14 @@ class HudClient:
         else:
             self.flip_v = (flip_v if flip_v is not None else False)
 
-        self.rotate_val = int(os.environ.get("HUD_ROTATE", 0)) if rotate is None else int(rotate)
+        if rotate is None:
+            raw_rotate = (os.environ.get("HUD_ROTATE") or "0").strip() or "0"
+            try:
+                self.rotate_val = int(raw_rotate)
+            except ValueError:
+                self.rotate_val = 0
+        else:
+            self.rotate_val = int(rotate)
 
         # State and synchronization
         self.latest_data = {}
@@ -99,13 +140,29 @@ class HudClient:
 
         # OLED device instance and model preference
         # Defaults to SH1106 for the 1.3" OLED (can switch to SSD1306 via env/args/config)
-        env_model = os.environ.get("OLED_MODEL", "SH1106").strip().upper()
-        if model:
-            self.preferred_model = model.upper()
-        elif env_model in ("SSD1306", "SH1106"):
-            self.preferred_model = env_model
+        env_model = (os.environ.get("OLED_MODEL") or "SH1106").strip().upper()
+        if model is not None:
+            self.preferred_model = validate_oled_model(model, default="SH1106")
         else:
-            self.preferred_model = "SH1106"
+            self.preferred_model = validate_oled_model(env_model, default="SH1106")
+
+        self.virtual_mode = bool(
+            virtual_oled
+            or headless
+            or isinstance(backend, (HeadlessOledBackend, VirtualOledBackend))
+        )
+        if backend is not None:
+            self._backend = backend
+        elif headless:
+            self._backend = HeadlessOledBackend(preferred_model=self.preferred_model)
+        elif virtual_oled:
+            self._backend = VirtualOledBackend(preferred_model=self.preferred_model)
+        else:
+            self._backend = LumaOledBackend(
+                port=1,
+                preferred_model=self.preferred_model,
+                rotate=self.rotate_val,
+            )
 
         self.device = None
         self.device_model = "UNKNOWN"
@@ -120,6 +177,7 @@ class HudClient:
         except Exception:
             pass
         self.sock.bind(('0.0.0.0', self.port))
+        self.port = self.sock.getsockname()[1]
         self.sock.settimeout(0.5)
 
         # Packet sequence & loss tracking
@@ -161,41 +219,23 @@ class HudClient:
     # OLED Hardware Detection (SSD1306 0.96" / SH1106 1.3")
     # ──────────────────────────────────────────
     def init_oled(self, preferred_model=None):
-        """Detect and initialize OLED controller (SSD1306 for 0.96\" or SH1106 for 1.3\")."""
-        if preferred_model:
-            self.preferred_model = preferred_model.upper()
+        """Initialize or reinitialize the configured display backend."""
+        if preferred_model is not None:
+            self.preferred_model = validate_oled_model(preferred_model, default="SH1106")
 
-        if self.preferred_model == "SH1106":
-            candidates = [
-                ("SH1106", sh1106, 0x3C),
-                ("SH1106", sh1106, 0x3D),
-                ("SSD1306", ssd1306, 0x3C),
-                ("SSD1306", ssd1306, 0x3D),
-            ]
+        self.last_brightness = 200
+
+        if hasattr(self._backend, "init"):
+            ok = bool(self._backend.init(preferred_model=self.preferred_model, rotate=self.rotate_val))
         else:
-            candidates = [
-                ("SSD1306", ssd1306, 0x3C),
-                ("SSD1306", ssd1306, 0x3D),
-                ("SH1106", sh1106, 0x3C),
-                ("SH1106", sh1106, 0x3D),
-            ]
+            ok = True
 
-        for model_name, driver_cls, addr in candidates:
-            try:
-                serial = i2c(port=1, address=addr)
-                dev = driver_cls(serial, width=SCREEN_W, height=SCREEN_H, rotate=self.rotate_val)
-                dev.contrast(200)
-                self.device = dev
-                self.device_model = model_name
-                self.i2c_addr = addr
-                size_str = "0.96\"" if model_name == "SSD1306" else "1.3\""
-                print(f"[INFO] Successfully initialized {size_str} OLED ({model_name} @ 0x{addr:02X}, rotate={self.rotate_val}, mirror={self.mirror}, flip_v={self.flip_v})")
-                return
-            except Exception:
-                pass
-
-        print("[ERROR] Could not initialize any OLED device on I2C port 1 (0x3C/0x3D). Check wiring!")
-        self.device = None
+        if ok:
+            self.device = self._backend
+            self.device_model = self._backend.model_name
+            self.i2c_addr = self._backend.address
+        else:
+            self.device = None
 
     def _ensure_device(self):
         if self.device is None:
@@ -230,7 +270,29 @@ class HudClient:
                     self.device.clear()
                 except Exception:
                     pass
-            self.sock.close()
+                try:
+                    self.device.close()
+                except Exception:
+                    pass
+            try:
+                self.sock.close()
+            except Exception:
+                pass
+
+    def _send_cmd_ack(self, addr, cmd_id, ok=True):
+        """Send protocol v2 command acknowledgement back to Pi 5."""
+        if not addr or not addr[0]:
+            return
+        ack = json.dumps({
+            "type": "cmd_ack",
+            "cmd_id": cmd_id,
+            "ok": bool(ok),
+            "proto_ver": 2,
+        }).encode("utf-8")
+        try:
+            self.sock.sendto(ack, (addr[0], self.hb_port))
+        except Exception:
+            pass
 
     # ──────────────────────────────────────────
     # Thread 1: Network Receiver (Zero Latency)
@@ -240,14 +302,26 @@ class HudClient:
             try:
                 data, addr = self.sock.recvfrom(4096)
                 payload = json.loads(data.decode('utf-8'))
-                
+                if not isinstance(payload, dict):
+                    continue
+
                 if addr and addr[0]:
-                    self.pi5_ip = addr[0]
+                    with self.data_lock:
+                        self.pi5_ip = addr[0]
+
+                cmd_id = payload.get("cmd_id")
+                if cmd_id is not None and str(cmd_id).strip() != "":
+                    self._send_cmd_ack(addr, cmd_id, ok=True)
 
                 # Handle system commands
                 if payload.get("system_command") == "shutdown":
                     print("[CMD] Received shutdown command from Pi 5!")
+                    self.shutdown_requested = True
                     self._show_text("POWERING OFF", "Shutting down...")
+                    if os.name == "nt" or self.virtual_mode:
+                        print("[CMD] Simulated shutdown (Windows/virtual mode); skipping OS poweroff.")
+                        self.running = False
+                        break
                     time.sleep(1.0)
                     try:
                         os.system("sync")
@@ -291,7 +365,7 @@ class HudClient:
 
             except socket.timeout:
                 continue
-            except json.JSONDecodeError:
+            except (UnicodeDecodeError, json.JSONDecodeError):
                 continue
             except Exception as e:
                 if self.running:
@@ -310,10 +384,16 @@ class HudClient:
                 last_rx = self.last_received
 
             now = time.time()
-            if last_rx == 0 or (now - last_rx > self.timeout):
+            if last_rx == 0:
+                # Stay in waiting state for 10s after cold boot before offline demo
+                if (now - self._boot_time) > 10.0:
+                    self._render_offline_demo(now)
+                else:
+                    self._render_lost_signal(now, waiting=True)
+            elif (now - last_rx) > self.timeout:
                 # If signal has been lost for over 10 seconds, enter standalone offline demo
                 # so the helmet HUD stays active with dynamic animations during exhibitions
-                if (now - last_rx > 10.0):
+                if (now - last_rx) > 10.0:
                     self._render_offline_demo(now)
                 else:
                     self._render_lost_signal(now)
@@ -331,44 +411,52 @@ class HudClient:
         hb_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         hb_sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
 
-        while self.running:
-            now = time.time()
-            with self.data_lock:
-                last_rx = self.last_received
-                rx = self.rx_packets
-                dropped = self.dropped_packets
-                if last_rx > 0 and (now - last_rx) > 6.0:
-                    self.pi5_ip = None
+        try:
+            while self.running:
+                now = time.time()
+                with self.data_lock:
+                    last_rx = self.last_received
+                    rx = self.rx_packets
+                    dropped = self.dropped_packets
+                    if last_rx > 0 and (now - last_rx) > 6.0:
+                        self.pi5_ip = None
+                    pi5_ip = self.pi5_ip
 
-            size_str = "0.96\"" if self.device_model == "SSD1306" else "1.3\""
-            loss_rate = round(dropped / max(1, rx + dropped), 4)
-            payload = json.dumps({
-                "device": "HUD",
-                "display": f"{self.device_model} {size_str} (0x{self.i2c_addr:02X})",
-                "timestamp": now,
-                "status": "active",
-                "rx_packets": rx,
-                "dropped_packets": dropped,
-                "loss_rate": loss_rate
-            }).encode('utf-8')
+                size_str = "0.96\"" if self.device_model == "SSD1306" else "1.3\""
+                loss_rate = round(dropped / max(1, rx + dropped), 4)
+                payload = json.dumps({
+                    "device": "HUD",
+                    "display": f"{self.device_model} {size_str} (0x{self.i2c_addr:02X})",
+                    "timestamp": now,
+                    "status": "active",
+                    "proto_ver": 2,
+                    "rx_packets": rx,
+                    "dropped_packets": dropped,
+                    "loss_rate": loss_rate
+                }).encode('utf-8')
 
-            targets = []
-            if self.pi5_ip:
-                targets.append(self.pi5_ip)
-            else:
-                targets.extend(['255.255.255.255', '192.168.4.1', '192.168.4.255'])
-                try:
-                    targets.append(socket.gethostbyname('pi5.local'))
-                except Exception:
-                    pass
+                targets = []
+                if pi5_ip:
+                    targets.append(pi5_ip)
+                else:
+                    targets.extend(['255.255.255.255', '192.168.4.1', '192.168.4.255'])
+                    try:
+                        targets.append(socket.gethostbyname('pi5.local'))
+                    except Exception:
+                        pass
 
-            for target in set(targets):
-                try:
-                    hb_sock.sendto(payload, (target, 5006))
-                except Exception:
-                    pass
+                for target in set(targets):
+                    try:
+                        hb_sock.sendto(payload, (target, self.hb_port))
+                    except Exception:
+                        pass
 
-            time.sleep(2.0)
+                time.sleep(2.0)
+        finally:
+            try:
+                hb_sock.close()
+            except Exception:
+                pass
 
     # ──────────────────────────────────────────
     # Display Renderers
@@ -386,7 +474,7 @@ class HudClient:
         except Exception:
             self.device = None
 
-    def _render_lost_signal(self, now):
+    def _render_lost_signal(self, now, waiting=False):
         if not self._ensure_device():
             return
         # Reset inverted screen
@@ -396,12 +484,14 @@ class HudClient:
             pass
 
         dots = "." * (int(now * 2) % 4)
+        header = "V.I.S.O.R. WAIT" if waiting else "V.I.S.O.R. OFFLINE"
+        title = "WAITING FOR PI5" if waiting else "SIGNAL LOST"
         try:
             with HudCanvas(self) as draw:
                 draw.rectangle((0, 0, SCREEN_W - 1, 11), fill="white")
-                draw.text((4, 1), "V.I.S.O.R. OFFLINE", fill="black", font=self.font_tiny)
-                
-                draw.text((16, 22), "SIGNAL LOST", fill="white", font=self.font_main)
+                draw.text((4, 1), header, fill="black", font=self.font_tiny)
+
+                draw.text((12, 22), title, fill="white", font=self.font_main)
                 draw.text((10, 42), f"Waiting Pi 5{dots}", fill="white", font=self.font_tiny)
         except Exception:
             self.device = None
@@ -499,17 +589,21 @@ class HudClient:
 
         try:
             # 1. Config & Contrast & Orientation Sync
-            config = data.get("hud_config", {
-                "speed": True, "camera": True, "nav": True, "time": True, "brightness": 200
-            })
+            config = data.get("hud_config")
+            if not isinstance(config, dict):
+                config = {
+                    "speed": True, "camera": True, "nav": True, "time": True, "brightness": 200
+                }
 
             # Dynamic OLED model switch if directed by Pi 5 config
             desired_model = config.get("oled_model")
-            if desired_model and desired_model.upper() in ("SSD1306", "SH1106") and desired_model.upper() != self.device_model:
-                print(f"[HUD] Received dynamic display switch: {self.device_model} -> {desired_model.upper()}")
-                self.init_oled(desired_model.upper())
-                if not self._ensure_device():
-                    return
+            if isinstance(desired_model, str):
+                desired_upper = desired_model.strip().upper()
+                if desired_upper in VALID_MODELS and desired_upper != self.device_model:
+                    print(f"[HUD] Received dynamic display switch: {self.device_model} -> {desired_upper}")
+                    self.init_oled(desired_upper)
+                    if not self._ensure_device():
+                        return
 
             new_bright = int(config.get("brightness", 200))
             if new_bright != self.last_brightness:
@@ -535,10 +629,10 @@ class HudClient:
                 self.last_flash_time = now
 
             # 3. Extract telemetry
-            app_data  = data.get("app_data", {})
+            app_data  = data.get("app_data") if isinstance(data.get("app_data"), dict) else {}
             speed     = int(app_data.get("speed", data.get("speed", 0)))
             tilt      = int(app_data.get("tilt",  data.get("tilt",  0)))
-            warning   = data.get("warning")
+            warning   = data.get("warning") if isinstance(data.get("warning"), dict) else None
             cam_alert = app_data.get("cameraAlert")
             is_exhibition = is_demo_overlay or (data.get("speed_source") == "exhibition") or bool(data.get("exhibition"))
 
@@ -571,7 +665,8 @@ class HudClient:
                 draw.line((0, 12, SCREEN_W, 12), fill="white")
 
                 # ── 左右兩側盲點警示燈 (Side Blind Spot Indicators) ───────
-                direction = (warning.get("direction", "") if warning else "").lower()
+                raw_dir = warning.get("direction") if warning else None
+                direction = raw_dir.lower() if isinstance(raw_dir, str) else ""
                 dist_val = warning.get("dist", 0) if warning else 0
                 dist_str = f"{dist_val:.1f}m" if isinstance(dist_val, (int, float)) and dist_val > 0 else ""
                 
@@ -675,7 +770,17 @@ if __name__ == "__main__":
     parser.add_argument("--flip", dest="flip_v", action="store_true", default=None, help="Force flip display vertically")
     parser.add_argument("--no-flip", dest="flip_v", action="store_false", help="Disable vertical flip")
     parser.add_argument("--rotate", type=int, default=None, choices=[0, 1, 2, 3], help="Hardware rotation (0, 1, 2, 3)")
+    parser.add_argument("--virtual-oled", dest="virtual_oled", action="store_true", help="Open a 4x scaled Tkinter virtual OLED preview window")
+    parser.add_argument("--headless", dest="headless", action="store_true", help="Run with zero-hardware headless OLED backend")
     args = parser.parse_args()
 
-    client = HudClient(port=args.port, mirror=args.mirror, flip_v=args.flip_v, rotate=args.rotate, model=args.model)
+    client = HudClient(
+        port=args.port,
+        mirror=args.mirror,
+        flip_v=args.flip_v,
+        rotate=args.rotate,
+        model=args.model,
+        virtual_oled=args.virtual_oled,
+        headless=args.headless,
+    )
     client.start()
