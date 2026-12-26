@@ -39,6 +39,7 @@ class TripLogger:
         self.speed_sum = 0.0
         self.event_fcw_count = 0
         self.event_bsd_count = 0
+        self.event_rcw_count = 0
         self.event_danger_count = 0
 
         # 論文實證多目標感知統計 (Academic Perception Big Data - Zero Overhead)
@@ -121,6 +122,7 @@ class TripLogger:
             self.moving_speed_records = 0
             self.event_fcw_count = 0
             self.event_bsd_count = 0
+            self.event_rcw_count = 0
             self.event_danger_count = 0
 
             # 重設論文感知大數據計數器
@@ -330,7 +332,9 @@ class TripLogger:
                 self.event_danger_count += 1
             if alert_dir == "front":
                 self.event_fcw_count += 1
-            elif alert_dir in ["rear", "left", "right"]:
+            elif alert_dir == "rear":
+                self.event_rcw_count += 1
+            elif alert_dir in ["left", "right"]:
                 self.event_bsd_count += 1
 
             # 論文感知累加
@@ -638,15 +642,16 @@ class TripLogger:
                 "max_speed_kmh": round(self.max_speed, 1),
                 "avg_speed_kmh": avg_speed,
                 "avg_moving_speed_kmh": avg_moving_speed,
-                # 預警次數 (FCW + BSD 不重複計入 danger)
+                # 預警次數 (FCW + BSD + RCW 獨立計數，不重複計入 danger)
                 "events_danger": self.event_danger_count,
                 "events_fcw": self.event_fcw_count,
                 "events_bsd": self.event_bsd_count,
+                "events_rcw": self.event_rcw_count,
                 "bsd_alerts": self.event_bsd_count,
                 "fcw_alerts": self.event_fcw_count,
+                "rcw_alerts": self.event_rcw_count,
                 "danger_alerts": self.event_danger_count,
-                "rcw_alerts": self.event_danger_count,
-                "total_alerts": self.event_fcw_count + self.event_bsd_count,
+                "total_alerts": self.event_fcw_count + self.event_bsd_count + self.event_rcw_count,
                 # 論文專用實證感知數據 (Thesis Perception Big Data)
                 "total_detections": self.det_total_count,
                 "det_scooters": self.det_scooters,
@@ -703,10 +708,11 @@ class TripLogger:
                 "elapsed_str": time.strftime("%H:%M:%S", time.gmtime(elapsed)) if self.is_logging else "00:00:00",
                 "records_count": self.total_records,
                 "max_speed_kmh": round(self.max_speed, 1),
-                "events_count": self.event_fcw_count + self.event_bsd_count,
-                "total_alerts": self.event_fcw_count + self.event_bsd_count,
+                "events_count": self.event_fcw_count + self.event_bsd_count + self.event_rcw_count,
+                "total_alerts": self.event_fcw_count + self.event_bsd_count + self.event_rcw_count,
                 "fcw_alerts": self.event_fcw_count,
                 "bsd_alerts": self.event_bsd_count,
+                "rcw_alerts": self.event_rcw_count,
                 "danger_alerts": self.event_danger_count,
                 "total_detections": self.det_total_count,
                 "det_scooters": self.det_scooters,

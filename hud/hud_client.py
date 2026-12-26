@@ -425,7 +425,9 @@ class HudClient:
                 size_str = "0.96\"" if self.device_model == "SSD1306" else "1.3\""
                 loss_rate = round(dropped / max(1, rx + dropped), 4)
                 payload = json.dumps({
+                    "type": "hud_heartbeat",
                     "device": "HUD",
+                    "oled_model": self.device_model,
                     "display": f"{self.device_model} {size_str} (0x{self.i2c_addr:02X})",
                     "timestamp": now,
                     "status": "active",

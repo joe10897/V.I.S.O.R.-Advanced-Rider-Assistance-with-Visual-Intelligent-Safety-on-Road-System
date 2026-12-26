@@ -1,0 +1,9 @@
+# V.I.S.O.R. 2.0 Raspberry Pi 5 Core runtime dependencies
+-r base.txt
+opencv-python>=4.8,<5.0
+numpy>=1.24,<3.0
+onnxruntime>=1.16
+scipy>=1.11
+websockets>=12.0
+psutil>=5.9
+ultralytics>=8.0

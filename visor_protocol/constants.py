@@ -22,6 +22,7 @@ BT_PRIORITY_TYPES = frozenset(
         "trip_status",
         "trip_logs_list",
         "notification",
+        "exhibition_status",
         "pong",
     }
 )

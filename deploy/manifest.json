@@ -1,0 +1,84 @@
+{
+  "schema_version": 2,
+  "targets": {
+    "pi5": {
+      "user": "pi5",
+      "default_hosts": ["192.168.4.1", "pi5.local"],
+      "remote_dir": "/home/pi5/motorcycle_assist",
+      "service": "visor.service",
+      "service_file": "deploy/systemd/visor.service",
+      "code_files": [
+        "main_controller.py",
+        "config_loader.py",
+        "config.json",
+        "trip_logger.py",
+        "visor_bt_agent.py",
+        "run.sh",
+        "visor_protocol/__init__.py",
+        "visor_protocol/constants.py",
+        "visor_protocol/schema.py",
+        "visor_protocol/codec.py",
+        "communication/__init__.py",
+        "communication/bluetooth_server.py",
+        "communication/udp_broadcaster.py",
+        "communication/udp_listener.py",
+        "communication/websocket_server.py",
+        "vision/__init__.py",
+        "vision/detector.py",
+        "vision/frame_reader.py",
+        "vision/fusion.py",
+        "vision/recorder.py",
+        "vision/sensor_sim.py",
+        "vision/tracker.py",
+        "vision/utils.py",
+        "YOLOv26_DEMO/visor_core.py",
+        "YOLOv26_DEMO/engine_yolo26.py",
+        "YOLOv26_DEMO/spatial_fusion.py",
+        "YOLOv26_DEMO/engine_lstr.py",
+        "YOLOv26_DEMO/engine_ufld.py",
+        "YOLOv26_DEMO/engine_cv_lane.py",
+        "requirements/base.txt",
+        "requirements/pi5.txt",
+        "scripts/diag_dual_usb.py",
+        "scripts/install_service.sh",
+        "deploy/systemd/visor.service"
+      ],
+      "executable_files": [
+        "run.sh",
+        "visor_bt_agent.py",
+        "scripts/diag_dual_usb.py",
+        "scripts/install_service.sh"
+      ],
+      "model_files": [
+        "models/yolo26n_tw_titan.onnx",
+        "models/yolo26n_tw_titan.pt",
+        "models/ufldv2_tusimple_res18_320x800.onnx",
+        "models/lstr_180x320/lstr_180x320.onnx",
+        "models/lstr_culane.pkl",
+        "YOLOv26_DEMO/models/lstr_culane.pkl"
+      ]
+    },
+    "pizero": {
+      "user": "visor_hud",
+      "default_hosts": ["192.168.4.60", "pizero.local"],
+      "remote_dir": "/home/visor_hud/motorcycle_assist",
+      "service": "visor-hud.service",
+      "service_file": "deploy/systemd/visor-hud.service",
+      "code_files": [
+        "hud/hud_client.py",
+        "hud/display_backend.py",
+        "visor_protocol/__init__.py",
+        "visor_protocol/constants.py",
+        "visor_protocol/schema.py",
+        "visor_protocol/codec.py",
+        "requirements/base.txt",
+        "requirements/pizero.txt",
+        "deploy/systemd/visor-hud.service"
+      ],
+      "executable_files": [
+        "hud/hud_client.py"
+      ],
+      "model_files": []
+    }
+  }
+}

@@ -15,8 +15,13 @@ class TestRoadReadyIntegration(unittest.TestCase):
     @patch('main_controller.UdpBroadcaster')
     @patch('main_controller.UdpListener')
     def setUp(self, mock_udp_l, mock_udp_b, mock_ws, mock_bt, mock_visor, mock_fr):
+        import tempfile
         from main_controller import MainController
+        from trip_logger import TripLogger
+        self._tmpdir = tempfile.TemporaryDirectory(prefix="visor_road_ready_")
         self.controller = MainController()
+        self.controller.trip_logger.cleanup()
+        self.controller.trip_logger = TripLogger(output_dir=self._tmpdir.name)
         # Mock camera frames
         self.controller.last_frame_front = np.zeros((480, 640, 3), dtype=np.uint8)
         self.controller.last_frame_rear = np.zeros((480, 640, 3), dtype=np.uint8)
@@ -25,6 +30,8 @@ class TestRoadReadyIntegration(unittest.TestCase):
     def tearDown(self):
         if hasattr(self.controller, 'trip_logger'):
             self.controller.trip_logger.cleanup()
+        if hasattr(self, '_tmpdir'):
+            self._tmpdir.cleanup()
 
     def test_telemetry_sync_command(self):
         # 1. Test Telemetry Sync Uplink
@@ -65,7 +72,9 @@ class TestRoadReadyIntegration(unittest.TestCase):
         self.assertTrue(len(summary_payloads) > 0)
         summary = summary_payloads[0]["summary"]
         self.assertGreaterEqual(summary["total_records"], 1)
-        self.assertEqual(summary["total_alerts"], 2)
+        self.assertEqual(summary["total_alerts"], 1)
+        self.assertEqual(summary["bsd_alerts"], 1)
+        self.assertEqual(summary["danger_alerts"], 1)
 
     def test_calibration_frame_generator(self):
         # 4. Test Bluetooth Calibration Frame (240x180 JPEG base64)

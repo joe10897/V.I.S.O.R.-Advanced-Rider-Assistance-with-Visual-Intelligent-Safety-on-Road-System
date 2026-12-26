@@ -106,17 +106,20 @@ class TestTripLoggerV2(unittest.TestCase):
 
         live_status = self.logger.get_status()
         self.assertEqual(live_status["fcw_alerts"], 1)
-        self.assertEqual(live_status["bsd_alerts"], 2)
+        self.assertEqual(live_status["bsd_alerts"], 1)
+        self.assertEqual(live_status["rcw_alerts"], 1)
         self.assertEqual(live_status["danger_alerts"], 2)
         self.assertEqual(live_status["events_count"], 3)
         self.assertEqual(live_status["total_alerts"], 3)
 
         summary = self.logger.stop_trip()
         self.assertEqual(summary["fcw_alerts"], 1)
-        self.assertEqual(summary["bsd_alerts"], 2)
+        self.assertEqual(summary["bsd_alerts"], 1)
+        self.assertEqual(summary["rcw_alerts"], 1)
         self.assertEqual(summary["danger_alerts"], 2)
         self.assertEqual(summary["events_fcw"], 1)
-        self.assertEqual(summary["events_bsd"], 2)
+        self.assertEqual(summary["events_bsd"], 1)
+        self.assertEqual(summary["events_rcw"], 1)
         self.assertEqual(summary["events_danger"], 2)
         self.assertEqual(summary["total_alerts"], 3)
 

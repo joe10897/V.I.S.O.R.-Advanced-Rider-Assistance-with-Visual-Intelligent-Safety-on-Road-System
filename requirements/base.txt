@@ -1,0 +1,2 @@
+# V.I.S.O.R. 2.0 shared base dependencies.
+# Note: visor_protocol/ uses Python standard library only (zero third-party deps).

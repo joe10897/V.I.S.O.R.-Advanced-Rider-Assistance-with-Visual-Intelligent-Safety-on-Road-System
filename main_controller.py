@@ -179,6 +179,9 @@ class MainController:
         self.trip_logger = TripLogger()
         self.phone_telemetry = None
         self.phone_telemetry_last_rx = 0.0
+        self._last_speed = 0.0
+        self._last_tilt = 0.0
+        self._last_speed_source = "real"
 
         # 啟動即刻廣播初始待機遙測（精簡 <512B v2 封包），確保 HUD 開機 0 秒立即點亮並連線
         self.udp_broadcaster.send_data(
@@ -228,12 +231,15 @@ class MainController:
             return
 
         if getattr(self.reader_front, 'is_hardware_connected', False) and getattr(self.reader_rear, 'is_hardware_connected', False):
-            act_front = self._normalize_video_source(getattr(self.reader_front, 'actual_source', None))
-            act_rear = self._normalize_video_source(getattr(self.reader_rear, 'actual_source', None))
-            if act_front is not None and act_front == act_rear:
-                print(f"[WARN] [!] 偵測到前鏡頭與後鏡頭綁定至相同硬體節點 ({act_front})！自動停用後鏡頭，以單前鏡頭 ADAS 模式運行。")
-                self.reader_rear.is_hardware_connected = False
-                self.reader_rear.is_dummy = True
+            raw_front = getattr(self.reader_front, 'actual_source', None)
+            raw_rear = getattr(self.reader_rear, 'actual_source', None)
+            if isinstance(raw_front, (str, int)) and isinstance(raw_rear, (str, int)):
+                act_front = self._normalize_video_source(raw_front)
+                act_rear = self._normalize_video_source(raw_rear)
+                if act_front is not None and act_front == act_rear:
+                    print(f"[WARN] [!] 偵測到前鏡頭與後鏡頭綁定至相同硬體節點 ({act_front})！自動停用後鏡頭，以單前鏡頭 ADAS 模式運行。")
+                    self.reader_rear.is_hardware_connected = False
+                    self.reader_rear.is_dummy = True
 
     def _on_udp_ack(self, payload, addr):
         cmd_id = payload.get("cmd_id") if isinstance(payload, dict) else None
@@ -373,9 +379,9 @@ class MainController:
             # 即刻以精簡封包 + ACK 重試推送至 Pi Zero HUD，確保亮度/翻轉/型號生效
             hud_cfg_payload = build_hud_payload(
                 timestamp=time.time(),
-                speed=0,
-                tilt=0,
-                speed_source="real",
+                speed=round(getattr(self, "_last_speed", 0.0), 1),
+                tilt=round(getattr(self, "_last_tilt", 0.0), 1),
+                speed_source=getattr(self, "_last_speed_source", "real"),
                 hud_config=self.hud_config,
                 pi5_status="demo" if self.demo_mode else "online",
                 hud_status="online",
@@ -981,6 +987,9 @@ class MainController:
                         active_speed = 0.0
                         active_tilt = 0.0
                         speed_source = "real"
+                    self._last_speed = active_speed
+                    self._last_tilt = active_tilt
+                    self._last_speed_source = speed_source
                     
                     # Sentry Trigger
                     if self.sentry_enabled and not self.exhibition_mode:
