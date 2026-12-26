@@ -1,0 +1,31 @@
+name = "visor-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-08"
+compatibility_flags = ["nodejs_compat"]
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.05
+
+[[d1_databases]]
+binding = "VISOR_DB"
+database_name = "visor-db"
+database_id = "55a43d52-5418-43b9-aa91-f9c522bd3427"
+
+# 待於 Cloudflare Dashboard 開通 R2 後，建立 bucket 並取消下列註解：
+# npx wrangler r2 bucket create visor-riding-media
+# [[r2_buckets]]
+# binding = "VISOR_MEDIA"
+# bucket_name = "visor-riding-media"
+
+# 密鑰請透過 Wrangler Secret / Cloudflare API 設定，切勿寫入原始碼：
+# npx wrangler secret put AUTH_SECRET
+# npx wrangler secret put UPLOAD_SECRET
+# npx wrangler secret put LINE_CHANNEL_ACCESS_TOKEN
+# npx wrangler secret put LINE_CHANNEL_SECRET
+[vars]
+ALLOWED_ORIGIN = "*"

@@ -1,0 +1,1603 @@
+<!DOCTYPE html>
+<html lang="zh-TW" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>V.I.S.O.R. 數據管理後台</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            visor: {
+              bg: '#0c0e12',
+              surface: '#13161c',
+              inset: '#181c24',
+              border: '#242a35',
+              accent: '#3b82f6',
+              warn: '#eab308',
+              danger: '#ef4444',
+              ok: '#22c55e'
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+    body {
+      background: #0c0e12;
+      color: #e2e8f0;
+      font-family: 'Inter', 'Noto Sans TC', 'Microsoft JhengHei', system-ui, -apple-system, sans-serif;
+    }
+    .panel {
+      background: #13161c;
+      border: 1px solid #242a35;
+      border-radius: 6px;
+    }
+    .panel-inset {
+      background: #181c24;
+      border: 1px solid #242a35;
+      border-radius: 6px;
+    }
+    .num {
+      font-family: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .nav-tab {
+      border-bottom: 2px solid transparent;
+      color: #94a3b8;
+    }
+    .nav-tab:hover {
+      color: #e2e8f0;
+    }
+    .nav-tab.active {
+      border-bottom-color: #3b82f6;
+      color: #f8fafc;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0c0e12; }
+    ::-webkit-scrollbar-thumb { background: #2c3442; border-radius: 3px; }
+  </style>
+</head>
+<body class="min-h-screen antialiased">
+  <div id="app" class="max-w-7xl mx-auto px-4 sm:px-6 py-4 space-y-4">
+
+    <!-- Header & Connection Status Bar -->
+    <header class="panel overflow-hidden">
+      <div class="px-4 sm:px-5 py-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 border-b border-[#242a35]">
+        <div class="flex items-center gap-3">
+          <div class="px-2.5 py-1.5 rounded bg-[#181c24] border border-[#2b3240] text-xs font-bold tracking-widest text-slate-100 num">VISOR</div>
+          <div>
+            <div class="flex flex-wrap items-center gap-2.5">
+              <h1 class="text-base sm:text-lg font-semibold tracking-tight text-white">V.I.S.O.R. 數據管理後台</h1>
+              <span id="dataSourceBadge" class="px-2 py-0.5 rounded text-[11px] font-medium bg-[#181c24] text-slate-300 border border-[#2c3442]">初始化中</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button onclick="syncFromCloudflare(false)" class="px-3 py-1.5 rounded text-xs font-medium bg-[#2563eb] hover:bg-[#1d4ed8] text-white transition flex items-center gap-1.5">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" /><polyline points="21 3 21 9 15 9" />
+            </svg>
+            <span>同步雲端數據</span>
+          </button>
+          <button onclick="loadDemoData(true)" class="px-3 py-1.5 rounded text-xs font-medium bg-[#181c24] hover:bg-[#1f242f] text-slate-200 border border-[#2b3240] transition">
+            載入範例數據
+          </button>
+          <button onclick="toggleSettingsModal(true)" class="px-3 py-1.5 rounded text-xs font-medium bg-[#181c24] hover:bg-[#1f242f] text-slate-300 border border-[#2b3240] transition flex items-center gap-1.5">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="4" y1="21" x2="4" y2="14" /><line x1="4" y1="10" x2="4" y2="3" />
+              <line x1="12" y1="21" x2="12" y2="12" /><line x1="12" y1="8" x2="12" y2="3" />
+              <line x1="20" y1="21" x2="20" y2="16" /><line x1="20" y1="12" x2="20" y2="3" />
+              <line x1="1" y1="14" x2="7" y2="14" /><line x1="9" y1="8" x2="15" y2="8" /><line x1="17" y1="16" x2="23" y2="16" />
+            </svg>
+            <span>連線設定</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Operational Connection Status Strip (Always visible) -->
+      <div class="px-4 sm:px-5 py-2 bg-[#101318] flex flex-wrap items-center justify-between gap-x-5 gap-y-2 text-[11px] text-slate-400">
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+          <div class="flex items-center gap-1.5">
+            <span id="connDot" class="inline-block w-2 h-2 rounded-full bg-[#eab308]"></span>
+            <span class="text-slate-400">連線狀況:</span>
+            <span id="connStatusText" class="font-semibold text-slate-200">連線檢查中...</span>
+          </div>
+          <div class="h-3 w-px bg-[#242a35] hidden sm:block"></div>
+          <div>
+            <span>API 延遲:</span>
+            <span id="connLatency" class="num font-medium text-slate-200 ml-1">-- ms</span>
+          </div>
+          <div class="h-3 w-px bg-[#242a35] hidden sm:block"></div>
+          <div>
+            <span>資料庫:</span>
+            <span id="connDbStatus" class="num font-medium text-slate-200 ml-1">檢查中</span>
+          </div>
+          <div class="h-3 w-px bg-[#242a35] hidden sm:block"></div>
+          <div>
+            <span>R2 影像:</span>
+            <span id="connR2Status" class="font-medium text-slate-300 ml-1">--</span>
+          </div>
+          <div class="h-3 w-px bg-[#242a35] hidden sm:block"></div>
+          <div>
+            <span>LINE SOS:</span>
+            <span id="connLineStatus" class="font-medium text-slate-300 ml-1">--</span>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <div class="flex items-center gap-1.5">
+            <span>目前設備模式:</span>
+            <span id="headerActiveCaseBadge" class="num px-1.5 py-0.5 rounded bg-[#181c24] border border-[#2c3442] text-slate-100 font-semibold">Case 3 (APP+Pi5+HUD)</span>
+          </div>
+          <div>
+            <span>最後同步:</span>
+            <span id="connLastSync" class="num text-slate-300 ml-1">--:--:--</span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Navigation Underline Tabs -->
+    <nav class="flex flex-wrap items-center gap-1 sm:gap-2 border-b border-[#242a35] px-1">
+      <button data-tab="overview" onclick="switchTab('overview')" class="nav-tab active px-3.5 py-2.5 text-xs sm:text-sm font-medium transition">總覽與路段待辦</button>
+      <button data-tab="telemetry" onclick="switchTab('telemetry')" class="nav-tab px-3.5 py-2.5 text-xs sm:text-sm font-medium transition">騎乘紀錄與遙測</button>
+      <button data-tab="triage" onclick="switchTab('triage')" class="nav-tab px-3.5 py-2.5 text-xs sm:text-sm font-medium transition">困難樣本篩查</button>
+      <button data-tab="benchmark" onclick="switchTab('benchmark')" class="nav-tab px-3.5 py-2.5 text-xs sm:text-sm font-medium transition">模型基準對比</button>
+      <button data-tab="importer" onclick="switchTab('importer')" class="nav-tab px-3.5 py-2.5 text-xs sm:text-sm font-medium transition">CSV 匯入與同步</button>
+      <button data-tab="appfleet" onclick="switchTab('appfleet')" class="nav-tab px-3.5 py-2.5 text-xs sm:text-sm font-medium transition">App 騎乘事件</button>
+    </nav>
+
+    <!-- TAB 1: Overview, Device Case Status & Road Collection Todo List -->
+    <section id="tab-overview" class="tab-panel space-y-4">
+
+      <!-- KPI Strip -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div class="panel p-4">
+          <div class="text-xs text-slate-400">有效騎乘進度 (目標 30 趟)</div>
+          <div class="mt-2 flex items-baseline justify-between">
+            <span id="kpiRides" class="num text-2xl font-bold text-slate-100">0 / 30</span>
+            <span id="kpiRidesPct" class="num text-xs text-slate-400">0%</span>
+          </div>
+          <div class="w-full h-1.5 bg-[#1e242e] rounded-sm mt-2.5 overflow-hidden">
+            <div id="kpiRidesBar" class="h-full bg-[#3b82f6]" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div class="panel p-4">
+          <div class="text-xs text-slate-400">累積有效時長 / 里程</div>
+          <div id="kpiHoursDist" class="num mt-2 text-2xl font-bold text-slate-100">0.0 h / 0 km</div>
+          <div class="text-[11px] text-slate-500 mt-1 num">目標 20-25 h / 450-600 km</div>
+        </div>
+
+        <div class="panel p-4">
+          <div class="text-xs text-slate-400">資料集分割 (Split by Ride)</div>
+          <div id="kpiSplits" class="num mt-2 text-sm font-semibold text-slate-100">Train 0 / Val 0 / Test 0</div>
+          <div class="text-[11px] text-slate-500 mt-1">依場次切分 (60 / 20 / 20)</div>
+        </div>
+
+        <div class="panel p-4">
+          <div class="text-xs text-slate-400">待標記困難樣本</div>
+          <div id="kpiHardCount" class="num mt-2 text-2xl font-bold text-slate-100">0 幀</div>
+          <div class="text-[11px] text-slate-500 mt-1">低信心 / |Roll|&gt;10° / 預警 / 夜間濕地</div>
+        </div>
+      </div>
+
+      <!-- Device Collection Status (Case 1 / Case 2 / Case 3) -->
+      <div class="panel p-4 sm:p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm sm:text-base font-semibold text-white">收集設備狀態 (Device Collection Status)</h2>
+            <p class="text-xs text-slate-400 mt-0.5">點選切換當前採樣設備組合，系統將同步帶入路段待辦與 CSV 匯入標記</p>
+          </div>
+          <span class="num text-[11px] text-slate-400">點擊卡片切換執行模式</span>
+        </div>
+        <div id="deviceCaseGrid" class="grid grid-cols-1 md:grid-cols-3 gap-3.5"></div>
+      </div>
+
+      <!-- Road Segment Collection Todo List -->
+      <div class="panel p-4 sm:p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm sm:text-base font-semibold text-white">收集路段 Todo List</h2>
+            <p class="text-xs text-slate-400 mt-0.5">手動輸入計畫路測路段、指派路線/時段與設備配置，進度自動同步至 Cloudflare D1</p>
+          </div>
+          <div class="flex items-center gap-2 text-xs">
+            <span id="todoProgressText" class="num text-slate-300 font-medium">已完成 0 / 0 條路段</span>
+            <span id="todoSyncModeBadge" class="px-2 py-0.5 rounded bg-[#181c24] border border-[#2c3442] text-[11px] text-slate-400">本地暫存</span>
+          </div>
+        </div>
+
+        <!-- Add Road Segment Form -->
+        <form onsubmit="addTodo(event)" class="panel-inset p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-center">
+          <div class="lg:col-span-4">
+            <input id="todoRoadInput" type="text" required maxlength="120"
+              placeholder="輸入收集路段名稱，例如：承德路三段、陽金公路上山段..."
+              class="w-full bg-[#0c0e12] border border-[#2b3240] focus:border-[#3b82f6] focus:outline-none rounded px-3 py-2 text-xs text-slate-100 placeholder-slate-500" />
+          </div>
+          <div class="lg:col-span-2">
+            <select id="todoRouteInput" class="w-full bg-[#0c0e12] border border-[#2b3240] focus:border-[#3b82f6] focus:outline-none rounded px-2.5 py-2 text-xs text-slate-200">
+              <option value="R1">R1 都會混合</option>
+              <option value="R2">R2 住宅巷弄</option>
+              <option value="R3">R3 郊區省道</option>
+              <option value="R4">R4 山區彎道</option>
+              <option value="R5">R5 夜間對照</option>
+              <option value="CUSTOM">CUSTOM 自訂</option>
+            </select>
+          </div>
+          <div class="lg:col-span-2">
+            <select id="todoSlotInput" class="w-full bg-[#0c0e12] border border-[#2b3240] focus:border-[#3b82f6] focus:outline-none rounded px-2.5 py-2 text-xs text-slate-200">
+              <option value="ANY">ANY 不限時段</option>
+              <option value="T1">T1 (06-08)</option>
+              <option value="T2">T2 (08-10)</option>
+              <option value="T3">T3 (12-14)</option>
+              <option value="T4">T4 (16-18)</option>
+              <option value="T5">T5 (19-21)</option>
+              <option value="T6">T6 (22-24)</option>
+            </select>
+          </div>
+          <div class="lg:col-span-2">
+            <select id="todoCaseInput" class="w-full bg-[#0c0e12] border border-[#2b3240] focus:border-[#3b82f6] focus:outline-none rounded px-2.5 py-2 text-xs text-slate-200">
+              <option value="case1">Case 1 (APP)</option>
+              <option value="case2">Case 2 (APP+Pi5)</option>
+              <option value="case3" selected>Case 3 (APP+Pi5+HUD)</option>
+            </select>
+          </div>
+          <div class="sm:col-span-2 lg:col-span-2 flex gap-2">
+            <input id="todoNotesInput" type="text" maxlength="160" placeholder="備註 (選填)"
+              class="flex-1 min-w-0 bg-[#0c0e12] border border-[#2b3240] focus:border-[#3b82f6] focus:outline-none rounded px-2.5 py-2 text-xs text-slate-100 placeholder-slate-500" />
+            <button type="submit" class="px-3 py-2 rounded bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-medium transition whitespace-nowrap flex items-center gap-1">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+              <span>新增路段</span>
+            </button>
+          </div>
+        </form>
+
+        <!-- Todo Filters -->
+        <div class="flex flex-wrap items-center justify-between gap-2.5">
+          <div id="todoStatusFilters" class="flex flex-wrap gap-1.5">
+            <button onclick="setTodoStatusFilter('all')" data-ts="all" class="ts-btn px-2.5 py-1 rounded text-xs font-medium bg-[#2563eb] text-white">全部 (0)</button>
+            <button onclick="setTodoStatusFilter('todo')" data-ts="todo" class="ts-btn px-2.5 py-1 rounded text-xs font-medium bg-[#181c24] text-slate-300 border border-[#2b3240]">待收集 (0)</button>
+            <button onclick="setTodoStatusFilter('in_progress')" data-ts="in_progress" class="ts-btn px-2.5 py-1 rounded text-xs font-medium bg-[#181c24] text-slate-300 border border-[#2b3240]">收集中 (0)</button>
+            <button onclick="setTodoStatusFilter('done')" data-ts="done" class="ts-btn px-2.5 py-1 rounded text-xs font-medium bg-[#181c24] text-slate-300 border border-[#2b3240]">已完成 (0)</button>
+          </div>
+          <div class="flex items-center gap-2">
+            <label for="todoCaseFilter" class="text-xs text-slate-400">設備篩選:</label>
+            <select id="todoCaseFilter" onchange="renderTodos()" class="bg-[#181c24] border border-[#2b3240] rounded px-2.5 py-1 text-xs text-slate-200">
+              <option value="ALL">全部設備</option>
+              <option value="case1">Case 1 (APP)</option>
+              <option value="case2">Case 2 (APP+Pi5)</option>
+              <option value="case3">Case 3 (APP+Pi5+HUD)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Todo Table -->
+        <div class="overflow-x-auto max-h-80 border border-[#242a35] rounded">
+          <table class="w-full text-left text-xs">
+            <thead class="text-slate-400 bg-[#181c24] border-b border-[#242a35] sticky top-0">
+              <tr>
+                <th class="py-2 px-3 w-28">狀態</th>
+                <th class="py-2 px-3">收集路段名稱與備註</th>
+                <th class="py-2 px-3 w-28">路線 / 時段</th>
+                <th class="py-2 px-3 w-44">收集設備配置</th>
+                <th class="py-2 px-3 w-28">建立時間</th>
+                <th class="py-2 px-3 w-20 text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody id="todoTableBody" class="divide-y divide-[#1f242f] bg-[#13161c]"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 5D Matrix + Weather Distribution -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div class="panel p-4 sm:p-5 lg:col-span-2">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <h2 class="text-sm sm:text-base font-semibold text-white">五維實驗矩陣覆蓋熱力圖 (R1-R5 x T1-T6)</h2>
+              <p class="text-xs text-slate-400">點擊格子可跳轉並篩選對應路線與時段的騎乘場次</p>
+            </div>
+            <span class="num text-[11px] text-slate-400">R1都會 / R2巷弄 / R3郊區 / R4山道 / R5夜對照</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table id="matrixTable" class="w-full text-xs border-collapse"></table>
+          </div>
+        </div>
+
+        <div class="panel p-4 sm:p-5 flex flex-col justify-between">
+          <div>
+            <h2 class="text-sm sm:text-base font-semibold text-white">天候採樣分佈 (W0-W4)</h2>
+            <p class="text-xs text-slate-400 mb-3">自然路測天候樣本分佈</p>
+          </div>
+          <div class="h-56 relative">
+            <canvas id="weatherChart"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: Ride Sessions & Telemetry -->
+    <section id="tab-telemetry" class="tab-panel hidden space-y-4">
+      <div class="panel p-4 sm:p-5">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div>
+            <h2 class="text-sm sm:text-base font-semibold text-white">騎乘場次清單 (點擊列檢視時序遙測曲線)</h2>
+            <p class="text-xs text-slate-400" id="rideFilterHint">顯示全部騎乘紀錄</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <select id="filterCaseSelect" onchange="renderRidesTable()" class="bg-[#181c24] border border-[#2b3240] rounded px-2.5 py-1.5 text-xs text-slate-200">
+              <option value="ALL">全部設備配置</option>
+              <option value="case1">Case 1 (APP)</option>
+              <option value="case2">Case 2 (APP+Pi5)</option>
+              <option value="case3">Case 3 (APP+Pi5+HUD)</option>
+            </select>
+            <select id="filterRouteSelect" onchange="renderRidesTable()" class="bg-[#181c24] border border-[#2b3240] rounded px-2.5 py-1.5 text-xs text-slate-200">
+              <option value="ALL">全部路線 (R1-R5)</option>
+              <option value="R1">R1 都會混合</option>
+              <option value="R2">R2 住宅巷弄</option>
+              <option value="R3">R3 郊區省道</option>
+              <option value="R4">R4 山區彎道</option>
+              <option value="R5">R5 夜間對照</option>
+            </select>
+            <button onclick="clearRouteFilter()" class="px-2.5 py-1.5 rounded text-xs bg-[#181c24] hover:bg-[#1f242f] text-slate-300 border border-[#2b3240]">清除篩選</button>
+          </div>
+        </div>
+        <div class="overflow-x-auto max-h-72 border border-[#242a35] rounded">
+          <table class="w-full text-left text-xs">
+            <thead class="text-slate-400 border-b border-[#242a35] sticky top-0 bg-[#181c24]">
+              <tr>
+                <th class="py-2 px-3">Ride ID</th>
+                <th class="py-2 px-3">路線 / 型態</th>
+                <th class="py-2 px-3">設備配置</th>
+                <th class="py-2 px-3">時段 / 光照</th>
+                <th class="py-2 px-3">天候</th>
+                <th class="py-2 px-3">車流密度</th>
+                <th class="py-2 px-3">Split</th>
+                <th class="py-2 px-3">FPS / Latency</th>
+                <th class="py-2 px-3">CPU Max</th>
+                <th class="py-2 px-3">Hard Samples</th>
+              </tr>
+            </thead>
+            <tbody id="ridesTableBody" class="divide-y divide-[#1f242f]"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="panel p-4 sm:p-5">
+          <h3 id="telemetryChartTitle1" class="text-xs sm:text-sm font-semibold text-slate-200 mb-3">車速 (km/h) 與 IMU 傾角 |Roll| (°) 時序變化</h3>
+          <div class="h-64 relative"><canvas id="speedRollChart"></canvas></div>
+        </div>
+        <div class="panel p-4 sm:p-5">
+          <h3 id="telemetryChartTitle2" class="text-xs sm:text-sm font-semibold text-slate-200 mb-3">邊緣推論 FPS、延遲 (ms) 與 Pi 5 CPU 溫度 (°C)</h3>
+          <div class="h-64 relative"><canvas id="perfTempChart"></canvas></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: Hard Example Triage -->
+    <section id="tab-triage" class="tab-panel hidden space-y-4">
+      <div class="panel p-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap gap-1.5">
+          <button onclick="setHardFilter('all')" data-hf="all" class="hf-btn px-3 py-1.5 rounded text-xs font-medium bg-[#2563eb] text-white">全部樣本</button>
+          <button onclick="setHardFilter('low_confidence')" data-hf="low_confidence" class="hf-btn px-3 py-1.5 rounded text-xs font-medium bg-[#181c24] text-slate-300 border border-[#2b3240]">低信心 (&lt;0.35)</button>
+          <button onclick="setHardFilter('high_lean_angle')" data-hf="high_lean_angle" class="hf-btn px-3 py-1.5 rounded text-xs font-medium bg-[#181c24] text-slate-300 border border-[#2b3240]">|Roll| &gt; 10°</button>
+          <button onclick="setHardFilter('illum_night')" data-hf="illum_night" class="hf-btn px-3 py-1.5 rounded text-xs font-medium bg-[#181c24] text-slate-300 border border-[#2b3240]">夜間 / 炫光</button>
+          <button onclick="setHardFilter('rain')" data-hf="rain" class="hf-btn px-3 py-1.5 rounded text-xs font-medium bg-[#181c24] text-slate-300 border border-[#2b3240]">雨天 / 濕地</button>
+          <button onclick="setHardFilter('alert_triggered')" data-hf="alert_triggered" class="hf-btn px-3 py-1.5 rounded text-xs font-medium bg-[#181c24] text-slate-300 border border-[#2b3240]">預警觸發</button>
+        </div>
+        <div id="triageSummary" class="num text-xs text-slate-300">待審核: 0</div>
+      </div>
+
+      <div id="hardGallery" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5"></div>
+    </section>
+
+    <!-- TAB 4: M0 vs M1 Benchmark -->
+    <section id="tab-benchmark" class="tab-panel hidden space-y-4">
+      <div class="panel p-4 sm:p-5">
+        <h2 class="text-sm sm:text-base font-semibold text-white mb-1">Before-After 實驗對比矩陣 (M0 基準 vs M1 Domain Fine-tuning)</h2>
+        <p class="text-xs text-slate-400 mb-4">僅使用完全獨立 Hold-out Test Rides 評估，避免 Temporal Leakage</p>
+        <div class="overflow-x-auto border border-[#242a35] rounded">
+          <table class="w-full text-xs text-left">
+            <thead class="text-slate-400 bg-[#181c24] border-b border-[#242a35]">
+              <tr>
+                <th class="py-2 px-3">評測維度</th>
+                <th class="py-2 px-3">情境值</th>
+                <th class="py-2 px-3">M0 Precision / Recall / mAP@50</th>
+                <th class="py-2 px-3">M1 Precision / Recall / mAP@50</th>
+                <th class="py-2 px-3">M0 vs M1 FNR</th>
+                <th class="py-2 px-3">FPS / Latency</th>
+              </tr>
+            </thead>
+            <tbody id="benchmarkTableBody" class="divide-y divide-[#1f242f]"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="panel p-4 sm:p-5">
+          <h3 class="text-xs sm:text-sm font-semibold text-white mb-3">各場景 Recall 對比 (M0 vs M1)</h3>
+          <div class="h-64 relative"><canvas id="benchmarkBarChart"></canvas></div>
+        </div>
+        <div class="panel p-4 sm:p-5">
+          <h3 class="text-xs sm:text-sm font-semibold text-white mb-3">山道 IMU 傾角分佈：|Roll| 分箱樣本數</h3>
+          <div class="h-64 relative"><canvas id="leanAngleChart"></canvas></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: CSV Importer & D1 Sync -->
+    <section id="tab-importer" class="tab-panel hidden space-y-4">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div id="dropZone" class="panel p-7 border border-dashed border-[#334155] hover:border-[#3b82f6] transition text-center flex flex-col items-center justify-center gap-3 cursor-pointer">
+          <svg class="w-8 h-8 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="17 8 12 3 7 8" />
+            <line x1="12" y1="3" x2="12" y2="15" />
+          </svg>
+          <h2 class="text-sm sm:text-base font-semibold text-white">拖放 <code class="num text-slate-200 bg-[#181c24] px-1.5 py-0.5 rounded">trips/trip_*.csv</code> 與 <code class="num text-slate-200 bg-[#181c24] px-1.5 py-0.5 rounded">*_meta.json</code></h2>
+          <p class="text-xs text-slate-400 max-w-md">支援舊版 26 欄與新版 v2.0 48 欄完整 Log Schema。瀏覽器本地即時解析並統計 TrafficDensity、|Roll| 分箱與 Hard Examples。</p>
+          <div class="flex items-center gap-2 text-xs">
+            <label for="importDeviceCase" class="text-slate-400">收集設備標記:</label>
+            <select id="importDeviceCase" onclick="event.stopPropagation()" class="bg-[#181c24] border border-[#2b3240] rounded px-2.5 py-1.5 text-xs text-slate-200">
+              <option value="auto">自動偵測 (依 CSV 欄位)</option>
+              <option value="case1">Case 1 (APP)</option>
+              <option value="case2">Case 2 (APP+Pi5)</option>
+              <option value="case3">Case 3 (APP+Pi5+HUD)</option>
+            </select>
+          </div>
+          <input id="csvFileInput" type="file" multiple accept=".csv,.json" class="hidden" onchange="handleFilesSelected(this.files)" />
+          <button type="button" onclick="document.getElementById('csvFileInput').click()" class="px-4 py-2 rounded bg-[#2563eb] hover:bg-[#1d4ed8] text-xs font-medium text-white">選擇檔案匯入</button>
+        </div>
+
+        <div class="panel p-4 sm:p-5 space-y-3">
+          <h2 class="text-sm sm:text-base font-semibold text-white">Cloudflare D1 寫入日誌與端點資訊</h2>
+          <div id="importLog" class="bg-[#0c0e12] border border-[#242a35] rounded p-3 text-xs num text-slate-300 h-36 overflow-y-auto">等待匯入 CSV 檔案...</div>
+          <div class="flex flex-wrap gap-2">
+            <button id="pushImportedBtn" onclick="pushImportedRidesToD1()" disabled class="px-4 py-2 rounded text-xs font-medium bg-[#16a34a] disabled:bg-[#181c24] disabled:text-slate-500 disabled:border disabled:border-[#242a35] hover:bg-[#15803d] text-white transition flex items-center gap-1.5">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 19V5" /><polyline points="5 12 12 5 19 12" />
+              </svg>
+              <span>將已匯入騎乘寫入 Cloudflare D1 (nr_rides)</span>
+            </button>
+          </div>
+          <div class="text-[11px] text-slate-400 bg-[#181c24] p-3 rounded border border-[#242a35] space-y-1">
+            <div class="font-medium text-slate-300">Worker API 健康檢查位址</div>
+            <code id="workerApiPreview" class="block num text-slate-300 break-all">https://visor-api.842679135jjj.workers.dev/health</code>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 6: App Rider Fleet Events -->
+    <section id="tab-appfleet" class="tab-panel hidden space-y-4">
+      <div class="panel p-4 sm:p-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div>
+            <h2 class="text-sm sm:text-base font-semibold text-white">App 端騎士行程與警報事件總表 (D1 ride_history)</h2>
+            <p class="text-xs text-slate-400">來源裝置預設標記為 Case 1 (APP)，收錄手機端結算之行程、時速、警報類別與評分</p>
+          </div>
+          <span class="num px-2 py-0.5 rounded bg-[#181c24] border border-[#2b3240] text-[11px] text-slate-300">Case 1 (APP) 資料流</span>
+        </div>
+        <div class="overflow-x-auto max-h-96 border border-[#242a35] rounded">
+          <table class="w-full text-left text-xs">
+            <thead class="text-slate-400 border-b border-[#242a35] sticky top-0 bg-[#181c24]">
+              <tr>
+                <th class="py-2 px-3">時間</th>
+                <th class="py-2 px-3">User ID</th>
+                <th class="py-2 px-3">事件類別</th>
+                <th class="py-2 px-3">路段</th>
+                <th class="py-2 px-3">最高速 / 限速</th>
+                <th class="py-2 px-3">安全評分</th>
+              </tr>
+            </thead>
+            <tbody id="appFleetTableBody" class="divide-y divide-[#1f242f]"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="fixed inset-0 bg-black/75 hidden items-center justify-center z-50 p-4">
+    <div class="panel p-5 w-full max-w-lg space-y-4">
+      <div class="flex items-center justify-between border-b border-[#242a35] pb-3">
+        <h3 class="text-sm font-semibold text-white">Cloudflare Worker API 連線設定</h3>
+        <button onclick="toggleSettingsModal(false)" class="text-slate-400 hover:text-white text-sm px-2 py-0.5 rounded border border-[#2b3240]">關閉</button>
+      </div>
+      <div class="space-y-3 text-xs">
+        <div>
+          <label for="cfgWorkerUrl" class="block text-slate-400 mb-1.5">V.I.S.O.R. Worker Base URL</label>
+          <input id="cfgWorkerUrl" type="text" class="w-full bg-[#0c0e12] border border-[#2b3240] focus:border-[#3b82f6] focus:outline-none rounded px-3 py-2 text-slate-200 num" />
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="toggleSettingsModal(false)" class="px-3.5 py-1.5 rounded text-xs bg-[#181c24] border border-[#2b3240] text-slate-300">取消</button>
+        <button onclick="saveSettings()" class="px-3.5 py-1.5 rounded text-xs bg-[#2563eb] hover:bg-[#1d4ed8] text-white font-medium">儲存並同步</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const DEFAULT_WORKER_URL = 'https://visor-api.842679135jjj.workers.dev';
+    const STORAGE_WORKER_KEY = 'visor_dash_cf_worker_url';
+    const STORAGE_CASE_KEY = 'visor_active_device_case';
+    const STORAGE_TODOS_KEY = 'visor_dash_todos_cache';
+
+    const DEVICE_CASES = {
+      case1: {
+        id: 'case1',
+        label: 'Case 1 (APP)',
+        short: 'Case 1',
+        desc: '僅手機 App 收集（GPS、時速、煞車/傾角事件）',
+        nodes: { app: true, pi5: false, hud: false }
+      },
+      case2: {
+        id: 'case2',
+        label: 'Case 2 (APP+Pi5)',
+        short: 'Case 2',
+        desc: '手機 App + Pi 5（雙鏡頭辨識、48 欄 CSV、IMU 與熱控）',
+        nodes: { app: true, pi5: true, hud: false }
+      },
+      case3: {
+        id: 'case3',
+        label: 'Case 3 (APP+Pi5+HUD)',
+        short: 'Case 3',
+        desc: '完整三端架構（App + Pi 5 + 1.3 吋 SH1106 HUD 同步）',
+        nodes: { app: true, pi5: true, hud: true }
+      }
+    };
+
+    const STATUS_LABELS = {
+      todo: '待收集',
+      in_progress: '收集中',
+      done: '已完成'
+    };
+
+    function loadCachedTodos() {
+      try {
+        const raw = localStorage.getItem(STORAGE_TODOS_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function saveCachedTodos(list) {
+      try {
+        localStorage.setItem(STORAGE_TODOS_KEY, JSON.stringify(list || []));
+      } catch (_) {}
+    }
+
+    let state = {
+      sourceLabel: '範例模式 (未連線 D1)',
+      conn: {
+        status: 'connecting',
+        latencyMs: null,
+        d1Ok: false,
+        database: 'visor-db',
+        r2Enabled: false,
+        lineConfigured: false,
+        lastSync: '--:--:--'
+      },
+      activeDeviceCase: localStorage.getItem(STORAGE_CASE_KEY) || 'case3',
+      rides: [],
+      hardExamples: [],
+      evals: [],
+      appRideHistory: [],
+      todos: loadCachedTodos(),
+      todoStatusFilter: 'all',
+      telemetryByRide: {},
+      selectedRideId: null,
+      routeFilter: 'ALL',
+      timeSlotFilter: null,
+      hardFilter: 'all',
+      importedQueue: [],
+      charts: {}
+    };
+
+    if (!DEVICE_CASES[state.activeDeviceCase]) {
+      state.activeDeviceCase = 'case3';
+    }
+
+    function escapeHtml(val) {
+      return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function formatClock(dateObj) {
+      const d = dateObj || new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+
+    function formatShortTime(iso) {
+      if (!iso) return '--';
+      const s = String(iso).replace('T', ' ');
+      return s.length >= 16 ? s.slice(5, 16) : s;
+    }
+
+    function getWorkerUrl() {
+      return (localStorage.getItem(STORAGE_WORKER_KEY) || DEFAULT_WORKER_URL).replace(/\/+$/, '');
+    }
+
+    async function cfQuery(table, payload) {
+      const res = await fetch(`${getWorkerUrl()}/api/db/${table}/query`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const json = await res.json();
+      if (!res.ok || json.error) {
+        throw new Error(json.error?.message || `HTTP ${res.status}`);
+      }
+      return json;
+    }
+
+    function generateSeries(count, baseSpeed, maxRoll, baseFps, baseTemp) {
+      const pts = [];
+      for (let i = 0; i < count; i++) {
+        const wave = Math.sin(i / 4.5);
+        const speed = Math.max(0, Math.round((baseSpeed + wave * 14 + (i % 3) * 1.5) * 10) / 10);
+        const roll = Math.round((Math.sin(i / 2.8) * maxRoll) * 10) / 10;
+        const fps = Math.round((baseFps + Math.cos(i / 5) * 2.2) * 10) / 10;
+        const latMs = Math.round((1000 / Math.max(1, fps)) * 10) / 10;
+        const temp = Math.round((baseTemp + i * 0.18) * 10) / 10;
+        pts.push({ t: `${i * 15}s`, speed, roll, absRoll: Math.abs(roll), fps, latMs, temp });
+      }
+      return pts;
+    }
+
+    function loadDemoData(notify = false) {
+      state.sourceLabel = state.conn.status === 'online' ? '範例模式 (已連線 D1)' : '範例展示數據';
+      state.rides = [
+        { ride_id: 'demo_r1_t2_01', route_id: 'R1', road_type: '都會幹道', time_slot: 'T2', weather: 'W0', illumination: 'Daylight', traffic_density: 16.4, traffic_level: 'High', split_group: 'train', device_case: 'case3', duration_sec: 2280, distance_km: 13.5, avg_fps: 26.4, avg_latency_ms: 37.9, max_cpu_temp: 64.2, hard_example_count: 142 },
+        { ride_id: 'demo_r1_t5_02', route_id: 'R1', road_type: '都會幹道', time_slot: 'T5', weather: 'W4', illumination: 'Night', traffic_density: 13.2, traffic_level: 'Medium', split_group: 'train', device_case: 'case3', duration_sec: 2100, distance_km: 12.1, avg_fps: 25.8, avg_latency_ms: 38.8, max_cpu_temp: 62.5, hard_example_count: 215 },
+        { ride_id: 'demo_r2_t3_03', route_id: 'R2', road_type: '住宅道路', time_slot: 'T3', weather: 'W1', illumination: 'Daylight', traffic_density: 6.8, traffic_level: 'Medium', split_group: 'test', device_case: 'case2', duration_sec: 1920, distance_km: 10.4, avg_fps: 28.2, avg_latency_ms: 35.5, max_cpu_temp: 61.0, hard_example_count: 58 },
+        { ride_id: 'demo_r3_t4_04', route_id: 'R3', road_type: '郊區道路', time_slot: 'T4', weather: 'W0', illumination: 'Backlight', traffic_density: 8.5, traffic_level: 'Medium', split_group: 'val', device_case: 'case2', duration_sec: 2540, distance_km: 24.8, avg_fps: 27.1, avg_latency_ms: 36.9, max_cpu_temp: 65.4, hard_example_count: 112 },
+        { ride_id: 'demo_r4_t1_05', route_id: 'R4', road_type: '山區彎道', time_slot: 'T1', weather: 'W2', illumination: 'Dusk', traffic_density: 3.4, traffic_level: 'Low', split_group: 'train', device_case: 'case3', duration_sec: 2680, distance_km: 22.0, avg_fps: 27.9, avg_latency_ms: 35.8, max_cpu_temp: 59.8, hard_example_count: 164 },
+        { ride_id: 'demo_r5_t6_06', route_id: 'R5', road_type: '都會幹道', time_slot: 'T6', weather: 'W0', illumination: 'Night', traffic_density: 4.1, traffic_level: 'Low', split_group: 'test', device_case: 'case1', duration_sec: 1980, distance_km: 14.2, avg_fps: 0, avg_latency_ms: 0, max_cpu_temp: 0, hard_example_count: 0 }
+      ];
+      state.telemetryByRide = {
+        demo_r1_t2_01: generateSeries(28, 36, 8, 26.4, 59),
+        demo_r1_t5_02: generateSeries(28, 34, 7, 25.8, 57),
+        demo_r2_t3_03: generateSeries(24, 24, 6, 28.2, 56),
+        demo_r3_t4_04: generateSeries(30, 52, 11, 27.1, 60),
+        demo_r4_t1_05: generateSeries(32, 44, 19, 27.9, 55),
+        demo_r5_t6_06: generateSeries(25, 42, 6, 0, 0)
+      };
+      state.hardExamples = [
+        { id: 1, ride_id: 'demo_r1_t5_02', frame_id: 418, camera: 'rear', r2_image_key: 'rides/demo_r1_t5_02/rear_418.jpg', detected_class: 'scooter', confidence: 0.28, roll_deg: 4.2, reason_tags: ['low_confidence', 'illum_night', 'rain_W4'], triage_status: 'pending' },
+        { id: 2, ride_id: 'demo_r4_t1_05', frame_id: 892, camera: 'front', r2_image_key: 'rides/demo_r4_t1_05/front_892.jpg', detected_class: 'car', confidence: 0.31, roll_deg: -16.8, reason_tags: ['low_confidence', 'high_lean_angle', 'rain_W2'], triage_status: 'pending' },
+        { id: 3, ride_id: 'demo_r2_t3_03', frame_id: 245, camera: 'front', r2_image_key: 'rides/demo_r2_t3_03/front_245.jpg', detected_class: 'car', confidence: 0.41, roll_deg: 2.1, reason_tags: ['alert_triggered'], triage_status: 'fp' },
+        { id: 4, ride_id: 'demo_r3_t4_04', frame_id: 1120, camera: 'front', r2_image_key: 'rides/demo_r3_t4_04/front_1120.jpg', detected_class: 'scooter', confidence: 0.24, roll_deg: 11.4, reason_tags: ['low_confidence', 'high_lean_angle'], triage_status: 'verified' },
+        { id: 5, ride_id: 'demo_r5_t6_06', frame_id: 506, camera: 'rear', r2_image_key: 'rides/demo_r5_t6_06/rear_506.jpg', detected_class: 'truck', confidence: 0.33, roll_deg: 3.5, reason_tags: ['low_confidence', 'illum_night', 'alert_triggered'], triage_status: 'pending' }
+      ];
+      state.evals = [
+        { model_version: 'M0', scenario_axis: 'Overall', scenario_value: 'All Hold-out', precision: 0.598, recall: 0.472, f1: 0.528, map50: 0.484, map50_95: 0.271, fnr: 0.528, fps: 26.8, latency_ms: 37.3 },
+        { model_version: 'M1', scenario_axis: 'Overall', scenario_value: 'All Hold-out', precision: 0.684, recall: 0.595, f1: 0.636, map50: 0.578, map50_95: 0.332, fnr: 0.405, fps: 27.1, latency_ms: 36.9 },
+        { model_version: 'M0', scenario_axis: 'Weather', scenario_value: 'Sunny (W0)', precision: 0.640, recall: 0.520, f1: 0.574, map50: 0.530, map50_95: 0.295, fnr: 0.480, fps: 27.2, latency_ms: 36.8 },
+        { model_version: 'M1', scenario_axis: 'Weather', scenario_value: 'Sunny (W0)', precision: 0.715, recall: 0.630, f1: 0.670, map50: 0.615, map50_95: 0.351, fnr: 0.370, fps: 27.3, latency_ms: 36.6 },
+        { model_version: 'M0', scenario_axis: 'Weather', scenario_value: 'Rain (W2-W4)', precision: 0.512, recall: 0.390, f1: 0.443, map50: 0.398, map50_95: 0.210, fnr: 0.610, fps: 26.0, latency_ms: 38.5 },
+        { model_version: 'M1', scenario_axis: 'Weather', scenario_value: 'Rain (W2-W4)', precision: 0.642, recall: 0.555, f1: 0.595, map50: 0.532, map50_95: 0.292, fnr: 0.445, fps: 26.5, latency_ms: 37.7 },
+        { model_version: 'M0', scenario_axis: 'Illumination', scenario_value: 'Night', precision: 0.505, recall: 0.410, f1: 0.453, map50: 0.405, map50_95: 0.215, fnr: 0.590, fps: 26.2, latency_ms: 38.2 },
+        { model_version: 'M1', scenario_axis: 'Illumination', scenario_value: 'Night', precision: 0.650, recall: 0.578, f1: 0.612, map50: 0.548, map50_95: 0.304, fnr: 0.422, fps: 26.6, latency_ms: 37.6 }
+      ];
+      state.selectedRideId = state.rides[0].ride_id;
+      if (notify && state.todos.length === 0) {
+        state.todos = [
+          { id: 'local_demo_1', road_name: '承德路三段至四段（都會通勤幹道）', route_id: 'R1', time_slot: 'T2', device_case: 'case3', status: 'todo', notes: '早尖峰機車混合車流樣本', created_at: new Date().toISOString(), completed_at: null },
+          { id: 'local_demo_2', road_name: '仰德大道至陽金公路段', route_id: 'R4', time_slot: 'T1', device_case: 'case3', status: 'in_progress', notes: '檢查高傾角 IMU Roll 門檻與穩定性', created_at: new Date().toISOString(), completed_at: null },
+          { id: 'local_demo_3', road_name: '基隆路地下道至和平東路口', route_id: 'R5', time_slot: 'T5', device_case: 'case2', status: 'done', notes: '夜間人工照明炫光對照', created_at: new Date().toISOString(), completed_at: new Date().toISOString() }
+        ];
+        saveCachedTodos(state.todos);
+      }
+      renderAll();
+    }
+
+    async function checkConnectionOnly() {
+      const workerBase = getWorkerUrl();
+      document.getElementById('workerApiPreview').textContent = `${workerBase}/health`;
+      const t0 = performance.now();
+      try {
+        const res = await fetch(`${workerBase}/health`, { cache: 'no-store' });
+        const json = await res.json();
+        const rtt = Math.max(1, Math.round(performance.now() - t0));
+        state.conn = {
+          status: res.ok && json.status === 'ok' ? 'online' : 'offline',
+          latencyMs: rtt,
+          d1Ok: Boolean(json.d1_ok !== undefined ? json.d1_ok : res.ok),
+          database: json.database || 'visor-db',
+          r2Enabled: Boolean(json.r2_enabled),
+          lineConfigured: Boolean(json.line_configured),
+          lastSync: formatClock(new Date())
+        };
+      } catch (_) {
+        state.conn.status = 'offline';
+        state.conn.d1Ok = false;
+        state.conn.latencyMs = null;
+      }
+      renderConnectionBar();
+    }
+
+    async function syncFromCloudflare(silent = false) {
+      state.conn.status = 'connecting';
+      renderConnectionBar();
+      const workerBase = getWorkerUrl();
+      document.getElementById('workerApiPreview').textContent = `${workerBase}/health`;
+
+      const t0 = performance.now();
+      try {
+        const healthRes = await fetch(`${workerBase}/health`, { cache: 'no-store' });
+        const healthJson = await healthRes.json();
+        const rtt = Math.max(1, Math.round(performance.now() - t0));
+
+        state.conn = {
+          status: healthRes.ok && healthJson.status === 'ok' ? 'online' : 'offline',
+          latencyMs: rtt,
+          d1Ok: Boolean(healthJson.d1_ok !== undefined ? healthJson.d1_ok : healthRes.ok),
+          database: healthJson.database || 'visor-db',
+          r2Enabled: Boolean(healthJson.r2_enabled),
+          lineConfigured: Boolean(healthJson.line_configured),
+          lastSync: formatClock(new Date())
+        };
+
+        const [ridesRes, hardRes, evalsRes, fleetRes, todosRes] = await Promise.all([
+          cfQuery('nr_rides', { op: 'select', order: { col: 'created_at', ascending: false }, limit: 200 }),
+          cfQuery('nr_hard_examples', { op: 'select', order: { col: 'created_at', ascending: false }, limit: 300 }),
+          cfQuery('nr_model_evals', { op: 'select', order: { col: 'evaluated_at', ascending: false }, limit: 100 }),
+          cfQuery('ride_history', { op: 'select', order: { col: 'time', ascending: false }, limit: 100 }),
+          cfQuery('nr_collection_todos', { op: 'select', order: { col: 'created_at', ascending: false }, limit: 200 })
+        ]);
+
+        state.appRideHistory = fleetRes.data || [];
+        state.todos = Array.isArray(todosRes.data) ? todosRes.data : [];
+        saveCachedTodos(state.todos);
+
+        const rides = ridesRes.data || [];
+        if (rides.length === 0) {
+          state.sourceLabel = `D1 已連線 (${state.todos.length} 筆待辦 / 顯示範例騎乘)`;
+          renderAll();
+          if (!silent) {
+            alert(`Cloudflare D1 連線成功（${rtt} ms）。已同步 ${state.todos.length} 筆路段待辦；目前 nr_rides 尚無紀錄，可切換或保留範例檢視，或於 CSV 匯入分頁寫入實測數據。`);
+          }
+          return;
+        }
+
+        state.sourceLabel = `D1 Live (${rides.length} 趟研究 / ${state.appRideHistory.length} 筆 App)`;
+        state.rides = rides;
+        if (hardRes.data && hardRes.data.length > 0) state.hardExamples = hardRes.data;
+        if (evalsRes.data && evalsRes.data.length > 0) state.evals = evalsRes.data;
+        rides.forEach(r => {
+          if (!state.telemetryByRide[r.ride_id]) {
+            state.telemetryByRide[r.ride_id] = generateSeries(20, 35, 10, r.avg_fps || 25, (r.max_cpu_temp || 60) - 5);
+          }
+        });
+        state.selectedRideId = rides[0].ride_id;
+        renderAll();
+      } catch (err) {
+        console.error(err);
+        state.conn.status = 'offline';
+        state.conn.d1Ok = false;
+        state.conn.latencyMs = null;
+        state.sourceLabel = 'D1 連線失敗 (離線模式)';
+        renderAll();
+        if (!silent) alert('讀取 Cloudflare D1 失敗：' + (err.message || err));
+      }
+    }
+
+    function selectDeviceCase(caseId) {
+      if (!DEVICE_CASES[caseId]) return;
+      state.activeDeviceCase = caseId;
+      localStorage.setItem(STORAGE_CASE_KEY, caseId);
+      const todoCaseEl = document.getElementById('todoCaseInput');
+      if (todoCaseEl) todoCaseEl.value = caseId;
+      renderConnectionBar();
+      renderDeviceStatus();
+    }
+
+    function renderConnectionBar() {
+      const dot = document.getElementById('connDot');
+      const statusText = document.getElementById('connStatusText');
+      const latEl = document.getElementById('connLatency');
+      const dbEl = document.getElementById('connDbStatus');
+      const r2El = document.getElementById('connR2Status');
+      const lineEl = document.getElementById('connLineStatus');
+      const caseBadge = document.getElementById('headerActiveCaseBadge');
+      const lastSyncEl = document.getElementById('connLastSync');
+      const todoModeEl = document.getElementById('todoSyncModeBadge');
+
+      if (state.conn.status === 'online') {
+        dot.className = 'inline-block w-2 h-2 rounded-full bg-[#22c55e]';
+        statusText.textContent = '已連線';
+        statusText.className = 'font-semibold text-[#4ade80]';
+      } else if (state.conn.status === 'connecting') {
+        dot.className = 'inline-block w-2 h-2 rounded-full bg-[#eab308]';
+        statusText.textContent = '連線中...';
+        statusText.className = 'font-semibold text-[#facc15]';
+      } else {
+        dot.className = 'inline-block w-2 h-2 rounded-full bg-[#ef4444]';
+        statusText.textContent = '連線中斷';
+        statusText.className = 'font-semibold text-[#f87171]';
+      }
+
+      latEl.textContent = state.conn.latencyMs !== null ? `${state.conn.latencyMs} ms` : '-- ms';
+      dbEl.textContent = state.conn.d1Ok ? `${state.conn.database} 正常` : `${state.conn.database} 異常`;
+      dbEl.className = state.conn.d1Ok ? 'num font-medium text-[#4ade80] ml-1' : 'num font-medium text-[#f87171] ml-1';
+      r2El.textContent = state.conn.r2Enabled ? '已啟用' : '未啟用';
+      lineEl.textContent = state.conn.lineConfigured ? '已設定' : '未設定';
+      caseBadge.textContent = (DEVICE_CASES[state.activeDeviceCase] || DEVICE_CASES.case3).label;
+      lastSyncEl.textContent = state.conn.lastSync;
+
+      if (todoModeEl) {
+        todoModeEl.textContent = state.conn.status === 'online' ? 'D1 雲端同步' : '本地暫存';
+        todoModeEl.className = state.conn.status === 'online'
+          ? 'px-2 py-0.5 rounded bg-[#181c24] border border-[#22c55e]/40 text-[11px] text-[#4ade80]'
+          : 'px-2 py-0.5 rounded bg-[#181c24] border border-[#eab308]/40 text-[11px] text-[#facc15]';
+      }
+    }
+
+    function renderBadge() {
+      const el = document.getElementById('dataSourceBadge');
+      const isOnline = state.conn.status === 'online';
+      el.textContent = state.sourceLabel;
+      el.className = isOnline
+        ? 'px-2 py-0.5 rounded text-[11px] font-medium bg-[#181c24] text-[#4ade80] border border-[#22c55e]/40'
+        : 'px-2 py-0.5 rounded text-[11px] font-medium bg-[#181c24] text-[#facc15] border border-[#eab308]/40';
+    }
+
+    function renderDeviceStatus() {
+      const grid = document.getElementById('deviceCaseGrid');
+      if (!grid) return;
+
+      const nodeNames = [
+        { key: 'app', title: 'APP' },
+        { key: 'pi5', title: 'Pi 5' },
+        { key: 'hud', title: 'HUD' }
+      ];
+
+      grid.innerHTML = Object.values(DEVICE_CASES).map(dc => {
+        const isActive = state.activeDeviceCase === dc.id;
+        const todoOpen = state.todos.filter(t => (t.device_case || 'case3') === dc.id && t.status !== 'done').length;
+        const todoDone = state.todos.filter(t => (t.device_case || 'case3') === dc.id && t.status === 'done').length;
+        const rideCnt = state.rides.filter(r => (r.device_case || 'case3') === dc.id).length;
+
+        const nodesHtml = nodeNames.map(n => {
+          const on = dc.nodes[n.key];
+          const dotCls = on ? 'bg-[#22c55e]' : 'bg-[#334155]';
+          const textCls = on ? 'text-slate-200 border-[#2b3240] bg-[#13161c]' : 'text-slate-500 border-[#1f242f] bg-[#101318]';
+          return `<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border text-[11px] num ${textCls}">
+            <span class="w-1.5 h-1.5 rounded-full ${dotCls}"></span>
+            <span>${n.title}</span>
+          </span>`;
+        }).join('');
+
+        return `
+          <button type="button" onclick="selectDeviceCase('${dc.id}')"
+            class="text-left p-3.5 rounded border transition ${isActive ? 'bg-[#181c24] border-[#3b82f6]' : 'bg-[#101318] border-[#242a35] hover:border-[#334155]'}">
+            <div class="flex items-center justify-between gap-2">
+              <span class="num text-xs sm:text-sm font-semibold text-white">${dc.label}</span>
+              ${isActive
+                ? '<span class="px-1.5 py-0.5 rounded bg-[#2563eb]/20 border border-[#3b82f6]/50 text-[10px] font-medium text-[#60a5fa]">使用中</span>'
+                : '<span class="text-[10px] text-slate-500">待命</span>'}
+            </div>
+            <div class="flex flex-wrap gap-1.5 mt-2.5">${nodesHtml}</div>
+            <p class="text-[11px] text-slate-400 mt-2.5 leading-relaxed">${dc.desc}</p>
+            <div class="mt-3 pt-2.5 border-t border-[#242a35] flex items-center justify-between text-[11px] text-slate-400 num">
+              <span>待辦 ${todoOpen} / 已完 ${todoDone}</span>
+              <span>收錄場次 ${rideCnt}</span>
+            </div>
+          </button>`;
+      }).join('');
+    }
+
+    function setTodoStatusFilter(statusKey) {
+      state.todoStatusFilter = statusKey;
+      renderTodos();
+    }
+
+    async function addTodo(event) {
+      if (event) event.preventDefault();
+      const roadInput = document.getElementById('todoRoadInput');
+      const routeInput = document.getElementById('todoRouteInput');
+      const slotInput = document.getElementById('todoSlotInput');
+      const caseInput = document.getElementById('todoCaseInput');
+      const notesInput = document.getElementById('todoNotesInput');
+
+      const roadName = roadInput.value.trim();
+      if (!roadName) return;
+
+      const row = {
+        road_name: roadName,
+        route_id: routeInput.value || 'R1',
+        time_slot: slotInput.value || 'ANY',
+        device_case: caseInput.value || state.activeDeviceCase || 'case3',
+        status: 'todo',
+        notes: notesInput.value.trim()
+      };
+
+      roadInput.value = '';
+      notesInput.value = '';
+
+      if (state.conn.status === 'online') {
+        try {
+          await cfQuery('nr_collection_todos', { op: 'insert', rows: [row] });
+          const refreshed = await cfQuery('nr_collection_todos', { op: 'select', order: { col: 'created_at', ascending: false }, limit: 200 });
+          state.todos = refreshed.data || [];
+          saveCachedTodos(state.todos);
+          renderTodos();
+          renderDeviceStatus();
+          return;
+        } catch (err) {
+          console.error(err);
+          alert('寫入 D1 路段待辦失敗，改為本地暫存：' + (err.message || err));
+        }
+      }
+
+      const localRow = {
+        ...row,
+        id: 'local_' + Date.now(),
+        created_at: new Date().toISOString(),
+        completed_at: null
+      };
+      state.todos = [localRow, ...state.todos];
+      saveCachedTodos(state.todos);
+      renderTodos();
+      renderDeviceStatus();
+    }
+
+    async function updateTodoField(todoId, patch) {
+      const idx = state.todos.findIndex(t => String(t.id) === String(todoId));
+      if (idx === -1) return;
+
+      const nextPatch = { ...patch };
+      if (Object.prototype.hasOwnProperty.call(nextPatch, 'status')) {
+        nextPatch.completed_at = nextPatch.status === 'done' ? new Date().toISOString() : null;
+      }
+
+      state.todos[idx] = { ...state.todos[idx], ...nextPatch };
+      saveCachedTodos(state.todos);
+      renderTodos();
+      renderDeviceStatus();
+
+      const isNumericId = /^\d+$/.test(String(todoId));
+      if (state.conn.status === 'online' && isNumericId) {
+        try {
+          await cfQuery('nr_collection_todos', {
+            op: 'update',
+            values: nextPatch,
+            filters: [{ col: 'id', op: 'eq', val: Number(todoId) }]
+          });
+        } catch (err) {
+          console.error(err);
+        }
+      }
+    }
+
+    async function deleteTodo(todoId) {
+      state.todos = state.todos.filter(t => String(t.id) !== String(todoId));
+      saveCachedTodos(state.todos);
+      renderTodos();
+      renderDeviceStatus();
+
+      const isNumericId = /^\d+$/.test(String(todoId));
+      if (state.conn.status === 'online' && isNumericId) {
+        try {
+          await cfQuery('nr_collection_todos', {
+            op: 'delete',
+            filters: [{ col: 'id', op: 'eq', val: Number(todoId) }]
+          });
+        } catch (err) {
+          console.error(err);
+        }
+      }
+    }
+
+    function renderTodos() {
+      const allCount = state.todos.length;
+      const todoCount = state.todos.filter(t => t.status === 'todo').length;
+      const progCount = state.todos.filter(t => t.status === 'in_progress').length;
+      const doneCount = state.todos.filter(t => t.status === 'done').length;
+
+      document.getElementById('todoProgressText').textContent = `已完成 ${doneCount} / ${allCount} 條路段`;
+
+      const countsMap = { all: allCount, todo: todoCount, in_progress: progCount, done: doneCount };
+      const labelMap = { all: '全部', todo: '待收集', in_progress: '收集中', done: '已完成' };
+      document.querySelectorAll('.ts-btn').forEach(btn => {
+        const key = btn.dataset.ts;
+        btn.textContent = `${labelMap[key]} (${countsMap[key] || 0})`;
+        const active = state.todoStatusFilter === key;
+        btn.className = active
+          ? 'ts-btn px-2.5 py-1 rounded text-xs font-medium bg-[#2563eb] text-white'
+          : 'ts-btn px-2.5 py-1 rounded text-xs font-medium bg-[#181c24] text-slate-300 border border-[#2b3240]';
+      });
+
+      const caseFilter = document.getElementById('todoCaseFilter')?.value || 'ALL';
+      const filtered = state.todos.filter(t => {
+        const statusOk = state.todoStatusFilter === 'all' || t.status === state.todoStatusFilter;
+        const caseOk = caseFilter === 'ALL' || (t.device_case || 'case3') === caseFilter;
+        return statusOk && caseOk;
+      });
+
+      const tbody = document.getElementById('todoTableBody');
+      if (filtered.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-slate-500">目前無符合條件的收集路段待辦，請從上方輸入路段名稱新增。</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(item => {
+        const safeId = escapeHtml(item.id);
+        const safeRoad = escapeHtml(item.road_name);
+        const safeNotes = escapeHtml(item.notes);
+        const safeRoute = escapeHtml(item.route_id || 'R1');
+        const safeSlot = escapeHtml(item.time_slot || 'ANY');
+        const safeCase = escapeHtml(item.device_case || 'case3');
+        const isDone = item.status === 'done';
+
+        const statusBorder = item.status === 'done'
+          ? 'border-[#22c55e]/50 text-[#4ade80]'
+          : item.status === 'in_progress'
+            ? 'border-[#3b82f6]/50 text-[#60a5fa]'
+            : 'border-[#2b3240] text-slate-200';
+
+        return `
+          <tr class="hover:bg-[#181c24]/70 transition">
+            <td class="py-2.5 px-3">
+              <select onchange="updateTodoField('${safeId}', { status: this.value })"
+                class="bg-[#0c0e12] border rounded px-2 py-1 text-[11px] font-medium ${statusBorder}">
+                <option value="todo" ${item.status === 'todo' ? 'selected' : ''}>待收集</option>
+                <option value="in_progress" ${item.status === 'in_progress' ? 'selected' : ''}>收集中</option>
+                <option value="done" ${item.status === 'done' ? 'selected' : ''}>已完成</option>
+              </select>
+            </td>
+            <td class="py-2.5 px-3">
+              <div class="${isDone ? 'line-through text-slate-500' : 'text-slate-100 font-medium'}">${safeRoad}</div>
+              ${safeNotes ? `<div class="text-[11px] text-slate-400 mt-0.5">${safeNotes}</div>` : ''}
+            </td>
+            <td class="py-2.5 px-3">
+              <span class="num px-1.5 py-0.5 rounded bg-[#181c24] border border-[#2b3240] text-[11px] text-slate-200">${safeRoute}</span>
+              <span class="num px-1.5 py-0.5 rounded bg-[#181c24] border border-[#2b3240] text-[11px] text-slate-400 ml-1">${safeSlot}</span>
+            </td>
+            <td class="py-2.5 px-3">
+              <select onchange="updateTodoField('${safeId}', { device_case: this.value })"
+                class="bg-[#0c0e12] border border-[#2b3240] rounded px-2 py-1 text-[11px] num text-slate-200 w-full">
+                <option value="case1" ${safeCase === 'case1' ? 'selected' : ''}>Case 1 (APP)</option>
+                <option value="case2" ${safeCase === 'case2' ? 'selected' : ''}>Case 2 (APP+Pi5)</option>
+                <option value="case3" ${safeCase === 'case3' ? 'selected' : ''}>Case 3 (APP+Pi5+HUD)</option>
+              </select>
+            </td>
+            <td class="py-2.5 px-3 num text-[11px] text-slate-400">${escapeHtml(formatShortTime(item.created_at))}</td>
+            <td class="py-2.5 px-3 text-right">
+              <button type="button" onclick="deleteTodo('${safeId}')" class="px-2 py-1 rounded text-[11px] text-slate-400 hover:text-[#f87171] hover:bg-[#181c24] border border-transparent hover:border-[#2b3240] transition">刪除</button>
+            </td>
+          </tr>`;
+      }).join('');
+    }
+
+    function switchTab(tabId) {
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+      document.getElementById('tab-' + tabId).classList.remove('hidden');
+      document.querySelectorAll('.nav-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tabId));
+    }
+
+    function renderOverview() {
+      const totalRides = state.rides.length;
+      const pct = Math.min(100, Math.round((totalRides / 30) * 100));
+      const totalHours = state.rides.reduce((s, r) => s + Number(r.duration_sec || 0), 0) / 3600;
+      const totalDist = state.rides.reduce((s, r) => s + Number(r.distance_km || 0), 0);
+      const splits = { train: 0, val: 0, test: 0 };
+      let totalHard = 0;
+      state.rides.forEach(r => {
+        splits[r.split_group || 'train'] = (splits[r.split_group || 'train'] || 0) + 1;
+        totalHard += Number(r.hard_example_count || 0);
+      });
+
+      document.getElementById('kpiRides').textContent = `${totalRides} / 30`;
+      document.getElementById('kpiRidesPct').textContent = `${pct}%`;
+      document.getElementById('kpiRidesBar').style.width = `${pct}%`;
+      document.getElementById('kpiHoursDist').textContent = `${totalHours.toFixed(1)} h / ${totalDist.toFixed(1)} km`;
+      document.getElementById('kpiSplits').textContent = `Train ${splits.train} / Val ${splits.val} / Test ${splits.test}`;
+      document.getElementById('kpiHardCount').textContent = `${Math.max(totalHard, state.hardExamples.length)} 幀`;
+
+      const routes = ['R1', 'R2', 'R3', 'R4', 'R5'];
+      const slots = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6'];
+      const slotLabels = { T1: '06-08', T2: '08-10', T3: '12-14', T4: '16-18', T5: '19-21', T6: '22-24' };
+      let html = `<thead><tr class="text-slate-400 border-b border-[#242a35]"><th class="p-2 text-left">Route \\ Time</th>${slots.map(t => `<th class="p-2 text-center num">${t}<br><span class="text-[10px] font-normal text-slate-500">${slotLabels[t]}</span></th>`).join('')}</tr></thead><tbody>`;
+      routes.forEach(r => {
+        html += `<tr class="border-b border-[#1f242f]"><td class="p-2 font-semibold text-slate-200 num">${r}</td>`;
+        slots.forEach(t => {
+          const cnt = state.rides.filter(x => x.route_id === r && x.time_slot === t).length;
+          const cellCls = cnt === 0
+            ? 'bg-[#0c0e12] text-slate-600 border-[#1f242f]'
+            : cnt === 1
+              ? 'bg-[#1e293b] text-slate-200 border-[#3b82f6]/50'
+              : 'bg-[#14532d]/40 text-[#86efac] border-[#22c55e]/50';
+          html += `<td class="p-1.5 text-center"><button onclick="filterByMatrix('${r}','${t}')" class="w-full py-1.5 rounded border text-xs num hover:opacity-85 transition ${cellCls}">${cnt > 0 ? cnt + ' 趟' : '-'}</button></td>`;
+        });
+        html += '</tr>';
+      });
+      html += '</tbody>';
+      document.getElementById('matrixTable').innerHTML = html;
+
+      if (window.Chart) {
+        const wCodes = ['W0', 'W1', 'W2', 'W3', 'W4'];
+        const wNames = ['W0 晴天', 'W1 陰天', 'W2 小雨', 'W3 中雨', 'W4 雨後濕地'];
+        const wCounts = wCodes.map(w => state.rides.filter(r => r.weather === w).length);
+        if (state.charts.weather) state.charts.weather.destroy();
+        state.charts.weather = new Chart(document.getElementById('weatherChart'), {
+          type: 'doughnut',
+          data: {
+            labels: wNames,
+            datasets: [{
+              data: wCounts,
+              backgroundColor: ['#3b82f6', '#64748b', '#22c55e', '#eab308', '#ef4444'],
+              borderColor: '#13161c',
+              borderWidth: 2
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: 'bottom', labels: { color: '#cbd5e1', font: { size: 11 } } } }
+          }
+        });
+      }
+    }
+
+    function filterByMatrix(route, slot) {
+      state.routeFilter = route;
+      state.timeSlotFilter = slot;
+      document.getElementById('filterRouteSelect').value = route;
+      switchTab('telemetry');
+      renderRidesTable();
+    }
+
+    function clearRouteFilter() {
+      state.routeFilter = 'ALL';
+      state.timeSlotFilter = null;
+      document.getElementById('filterRouteSelect').value = 'ALL';
+      document.getElementById('filterCaseSelect').value = 'ALL';
+      renderRidesTable();
+    }
+
+    function renderRidesTable() {
+      const selRoute = document.getElementById('filterRouteSelect').value;
+      const selCase = document.getElementById('filterCaseSelect')?.value || 'ALL';
+      state.routeFilter = selRoute;
+      const list = state.rides.filter(r =>
+        (selRoute === 'ALL' || r.route_id === selRoute) &&
+        (selCase === 'ALL' || (r.device_case || 'case3') === selCase) &&
+        (!state.timeSlotFilter || r.time_slot === state.timeSlotFilter)
+      );
+      document.getElementById('rideFilterHint').textContent = state.timeSlotFilter
+        ? `篩選條件: ${selRoute} x ${state.timeSlotFilter} (共 ${list.length} 筆)`
+        : `顯示 ${list.length} / ${state.rides.length} 筆騎乘紀錄`;
+
+      const splitBadge = {
+        train: 'bg-[#181c24] text-[#60a5fa] border-[#3b82f6]/40',
+        val: 'bg-[#181c24] text-[#facc15] border-[#eab308]/40',
+        test: 'bg-[#181c24] text-[#4ade80] border-[#22c55e]/40'
+      };
+      document.getElementById('ridesTableBody').innerHTML = list.map(r => {
+        const dcLabel = (DEVICE_CASES[r.device_case || 'case3'] || DEVICE_CASES.case3).label;
+        const safeRid = escapeHtml(r.ride_id);
+        return `
+          <tr onclick="selectRide('${safeRid}')" class="cursor-pointer hover:bg-[#181c24] transition ${state.selectedRideId === r.ride_id ? 'bg-[#1e293b]/60' : ''}">
+            <td class="py-2.5 px-3 num text-[#60a5fa]">${safeRid}</td>
+            <td class="py-2.5 px-3 font-medium text-white">${escapeHtml(r.route_id)} <span class="text-slate-400 font-normal">${escapeHtml(r.road_type || '')}</span></td>
+            <td class="py-2.5 px-3 num text-slate-200">${escapeHtml(dcLabel)}</td>
+            <td class="py-2.5 px-3">${escapeHtml(r.time_slot)} / <span class="text-slate-300">${escapeHtml(r.illumination)}</span></td>
+            <td class="py-2.5 px-3 num">${escapeHtml(r.weather)}</td>
+            <td class="py-2.5 px-3 num">${escapeHtml(r.traffic_density)} <span class="text-[10px] text-slate-400">(${escapeHtml(r.traffic_level || 'N/A')})</span></td>
+            <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded border text-[10px] uppercase num ${splitBadge[r.split_group] || splitBadge.train}">${escapeHtml(r.split_group)}</span></td>
+            <td class="py-2.5 px-3 num">${escapeHtml(r.avg_fps)} / ${escapeHtml(r.avg_latency_ms)}ms</td>
+            <td class="py-2.5 px-3 num">${escapeHtml(r.max_cpu_temp)}°C</td>
+            <td class="py-2.5 px-3 num text-[#facc15]">${escapeHtml(r.hard_example_count)}</td>
+          </tr>`;
+      }).join('');
+      renderTelemetryCharts();
+    }
+
+    function selectRide(rideId) {
+      state.selectedRideId = rideId;
+      renderRidesTable();
+    }
+
+    function renderTelemetryCharts() {
+      if (!window.Chart) return;
+      const rid = state.selectedRideId || (state.rides[0] && state.rides[0].ride_id);
+      const pts = state.telemetryByRide[rid] || [];
+      document.getElementById('telemetryChartTitle1').textContent = `[${rid || 'N/A'}] 車速 (km/h) 與 IMU |Roll| 傾角 (°)`;
+      document.getElementById('telemetryChartTitle2').textContent = `[${rid || 'N/A'}] FPS、推論延遲 (ms) 與 CPU 溫度 (°C)`;
+
+      const axisOpts = {
+        x: { ticks: { color: '#94a3b8' }, grid: { color: '#1e242e' } },
+        y: { ticks: { color: '#94a3b8' }, grid: { color: '#1e242e' } }
+      };
+
+      if (state.charts.speedRoll) state.charts.speedRoll.destroy();
+      state.charts.speedRoll = new Chart(document.getElementById('speedRollChart'), {
+        type: 'line',
+        data: {
+          labels: pts.map(p => p.t),
+          datasets: [
+            { label: 'Speed (km/h)', data: pts.map(p => p.speed), borderColor: '#3b82f6', borderWidth: 2, pointRadius: 1.5, tension: 0.25 },
+            { label: '|Roll| (°)', data: pts.map(p => p.absRoll), borderColor: '#eab308', borderWidth: 2, pointRadius: 1.5, tension: 0.25 }
+          ]
+        },
+        options: { responsive: true, maintainAspectRatio: false, scales: axisOpts, plugins: { legend: { labels: { color: '#cbd5e1' } } } }
+      });
+
+      if (state.charts.perfTemp) state.charts.perfTemp.destroy();
+      state.charts.perfTemp = new Chart(document.getElementById('perfTempChart'), {
+        type: 'line',
+        data: {
+          labels: pts.map(p => p.t),
+          datasets: [
+            { label: 'FPS', data: pts.map(p => p.fps), borderColor: '#22c55e', borderWidth: 2, pointRadius: 1.5, tension: 0.25 },
+            { label: 'Latency (ms)', data: pts.map(p => p.latMs), borderColor: '#94a3b8', borderWidth: 2, pointRadius: 1.5, tension: 0.25 },
+            { label: 'CPU Temp (°C)', data: pts.map(p => p.temp), borderColor: '#ef4444', borderWidth: 2, pointRadius: 1.5, tension: 0.25 }
+          ]
+        },
+        options: { responsive: true, maintainAspectRatio: false, scales: axisOpts, plugins: { legend: { labels: { color: '#cbd5e1' } } } }
+      });
+    }
+
+    function setHardFilter(filterKey) {
+      state.hardFilter = filterKey;
+      document.querySelectorAll('.hf-btn').forEach(b => {
+        const active = b.dataset.hf === filterKey;
+        b.className = active
+          ? 'hf-btn px-3 py-1.5 rounded text-xs font-medium bg-[#2563eb] text-white'
+          : 'hf-btn px-3 py-1.5 rounded text-xs font-medium bg-[#181c24] text-slate-300 border border-[#2b3240]';
+      });
+      renderHardGallery();
+    }
+
+    function renderHardGallery() {
+      const workerBase = getWorkerUrl();
+      const filtered = state.hardExamples.filter(item => {
+        if (state.hardFilter === 'all') return true;
+        const tags = Array.isArray(item.reason_tags) ? item.reason_tags : [];
+        if (state.hardFilter === 'rain') return tags.some(t => String(t).startsWith('rain_'));
+        return tags.includes(state.hardFilter);
+      });
+      const pendingCnt = filtered.filter(x => x.triage_status === 'pending').length;
+      document.getElementById('triageSummary').textContent = `顯示 ${filtered.length} 筆 (待審核: ${pendingCnt})`;
+      const statusStyles = {
+        pending: 'bg-[#181c24] text-[#facc15] border-[#eab308]/40',
+        fp: 'bg-[#181c24] text-[#f87171] border-[#ef4444]/40',
+        fn: 'bg-[#181c24] text-[#94a3b8] border-[#64748b]/40',
+        verified: 'bg-[#181c24] text-[#4ade80] border-[#22c55e]/40'
+      };
+
+      document.getElementById('hardGallery').innerHTML = filtered.map(item => {
+        const safeRideId = escapeHtml(item.ride_id);
+        const safeKey = escapeHtml(item.r2_image_key);
+        const imgUrl = item.r2_image_key ? `${workerBase}/api/media/${encodeURI(item.r2_image_key)}` : '';
+        const tagsHtml = (item.reason_tags || []).map(t => `<span class="px-1.5 py-0.5 rounded bg-[#181c24] border border-[#2b3240] text-slate-300 text-[10px] num">${escapeHtml(t)}</span>`).join(' ');
+        const previewBlock = imgUrl
+          ? `<img src="${imgUrl}" alt="R2 frame" class="w-full h-36 object-cover rounded bg-[#0c0e12]" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'" /><div class="hidden w-full h-36 rounded bg-[#0c0e12] border border-[#242a35] flex-col items-center justify-center text-xs text-slate-500 p-2 text-center"><span class="num">${safeKey}</span><span class="text-[10px] mt-1">R2 尚未啟用或尚無該幀影像</span></div>`
+          : `<div class="w-full h-36 rounded bg-[#0c0e12] border border-[#242a35] flex items-center justify-center text-xs text-slate-500">無影像路徑</div>`;
+        return `
+          <div class="panel p-3.5 space-y-2.5">
+            ${previewBlock}
+            <div class="flex items-center justify-between text-xs">
+              <span class="num font-semibold text-white">${safeRideId} #${escapeHtml(item.frame_id)} (${escapeHtml(item.camera)})</span>
+              <span class="px-1.5 py-0.5 rounded border text-[10px] font-medium uppercase num ${statusStyles[item.triage_status] || statusStyles.pending}">${escapeHtml(item.triage_status)}</span>
+            </div>
+            <div class="text-xs text-slate-300 flex justify-between num">
+              <span>Target: <b>${escapeHtml(item.detected_class || 'N/A')}</b> (conf ${escapeHtml(item.confidence)})</span>
+              <span>Roll: <b>${escapeHtml(item.roll_deg)}°</b></span>
+            </div>
+            <div class="flex flex-wrap gap-1">${tagsHtml}</div>
+            <div class="grid grid-cols-3 gap-1.5 pt-1">
+              <button onclick="updateTriage('${safeRideId}', ${Number(item.frame_id)}, 'fp')" class="py-1.5 rounded text-[11px] font-medium bg-[#181c24] hover:bg-[#1f242f] text-[#f87171] border border-[#ef4444]/40">FP 誤報</button>
+              <button onclick="updateTriage('${safeRideId}', ${Number(item.frame_id)}, 'fn')" class="py-1.5 rounded text-[11px] font-medium bg-[#181c24] hover:bg-[#1f242f] text-slate-300 border border-[#2b3240]">FN 漏檢</button>
+              <button onclick="updateTriage('${safeRideId}', ${Number(item.frame_id)}, 'verified')" class="py-1.5 rounded text-[11px] font-medium bg-[#181c24] hover:bg-[#1f242f] text-[#4ade80] border border-[#22c55e]/40">確認通過</button>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    async function updateTriage(rideId, frameId, newStatus) {
+      const target = state.hardExamples.find(x => x.ride_id === rideId && x.frame_id === frameId);
+      if (target) target.triage_status = newStatus;
+      renderHardGallery();
+      if (target && target.id && state.conn.status === 'online' && state.sourceLabel.includes('D1 Live')) {
+        await cfQuery('nr_hard_examples', { op: 'update', values: { triage_status: newStatus }, filters: [{ col: 'id', op: 'eq', val: target.id }] }).catch(() => {});
+      }
+    }
+
+    function renderBenchmark() {
+      const pairs = {};
+      state.evals.forEach(e => {
+        const key = `${e.scenario_axis}::${e.scenario_value}`;
+        if (!pairs[key]) pairs[key] = { axis: e.scenario_axis, val: e.scenario_value };
+        pairs[key][e.model_version] = e;
+      });
+      const rows = Object.values(pairs);
+      document.getElementById('benchmarkTableBody').innerHTML = rows.map(p => {
+        const m0 = p.M0 || {}, m1 = p.M1 || {};
+        return `
+          <tr class="hover:bg-[#181c24]/70">
+            <td class="py-2.5 px-3 font-medium text-slate-200">${escapeHtml(p.axis)}</td>
+            <td class="py-2.5 px-3 text-white">${escapeHtml(p.val)}</td>
+            <td class="py-2.5 px-3 num text-slate-300">${(m0.precision||0).toFixed(3)} / ${(m0.recall||0).toFixed(3)} / <b>${(m0.map50||0).toFixed(3)}</b></td>
+            <td class="py-2.5 px-3 num text-[#4ade80]">${(m1.precision||0).toFixed(3)} / ${(m1.recall||0).toFixed(3)} / <b>${(m1.map50||0).toFixed(3)}</b></td>
+            <td class="py-2.5 px-3 num">${(m0.fnr||0).toFixed(3)} -&gt; <span class="text-[#4ade80] font-semibold">${(m1.fnr||0).toFixed(3)}</span></td>
+            <td class="py-2.5 px-3 num">${(m1.fps||m0.fps||0).toFixed(1)} FPS / ${(m1.latency_ms||m0.latency_ms||0).toFixed(1)}ms</td>
+          </tr>`;
+      }).join('');
+
+      if (!window.Chart) return;
+      if (state.charts.benchBar) state.charts.benchBar.destroy();
+      state.charts.benchBar = new Chart(document.getElementById('benchmarkBarChart'), {
+        type: 'bar',
+        data: {
+          labels: rows.map(r => r.val),
+          datasets: [
+            { label: 'M0 Recall (基準)', data: rows.map(r => (r.M0 && r.M0.recall) || 0), backgroundColor: '#64748b' },
+            { label: 'M1 Recall (Domain 微調)', data: rows.map(r => (r.M1 && r.M1.recall) || 0), backgroundColor: '#3b82f6' }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            y: { beginAtZero: true, max: 1, ticks: { color: '#94a3b8' }, grid: { color: '#1e242e' } },
+            x: { ticks: { color: '#94a3b8' }, grid: { color: '#1e242e' } }
+          },
+          plugins: { legend: { labels: { color: '#cbd5e1' } } }
+        }
+      });
+
+      const allPts = Object.values(state.telemetryByRide).flat();
+      const bCounts = [0, 0, 0, 0];
+      allPts.forEach(p => {
+        const ar = Math.abs(p.absRoll !== undefined ? p.absRoll : (p.roll || 0));
+        if (ar < 5) bCounts[0]++; else if (ar < 10) bCounts[1]++; else if (ar < 15) bCounts[2]++; else bCounts[3]++;
+      });
+      if (state.charts.leanAngle) state.charts.leanAngle.destroy();
+      state.charts.leanAngle = new Chart(document.getElementById('leanAngleChart'), {
+        type: 'bar',
+        data: {
+          labels: ['0-5°', '5-10°', '10-15°', '>15°'],
+          datasets: [{ label: '樣本點分佈數 (依 |Roll| 傾角分箱)', data: bCounts, backgroundColor: ['#3b82f6', '#22c55e', '#eab308', '#ef4444'] }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            y: { beginAtZero: true, ticks: { color: '#94a3b8' }, grid: { color: '#1e242e' } },
+            x: { ticks: { color: '#94a3b8' }, grid: { color: '#1e242e' } }
+          },
+          plugins: { legend: { labels: { color: '#cbd5e1' } } }
+        }
+      });
+    }
+
+    function renderAppFleet() {
+      const tbody = document.getElementById('appFleetTableBody');
+      if (!state.appRideHistory || state.appRideHistory.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="py-8 text-center text-slate-500">Cloudflare D1 ride_history 目前尚無資料（App 騎乘結算後自動寫入）。</td></tr>';
+        return;
+      }
+      tbody.innerHTML = state.appRideHistory.map(ev => `
+        <tr class="hover:bg-[#181c24]/70">
+          <td class="py-2 px-3 num text-slate-300">${escapeHtml(String(ev.time || '').slice(0, 19).replace('T', ' '))}</td>
+          <td class="py-2 px-3 num text-slate-400">${escapeHtml(String(ev.user_id || '').slice(0, 12))}</td>
+          <td class="py-2 px-3 font-medium text-[#60a5fa]">${escapeHtml(ev.class || 'normal')}</td>
+          <td class="py-2 px-3">${escapeHtml(ev.location || '未知路段')}</td>
+          <td class="py-2 px-3 num">${escapeHtml(ev.maxspeed || 0)} / ${escapeHtml(ev.limit || 0)} km/h</td>
+          <td class="py-2 px-3 num text-[#4ade80]">${escapeHtml(ev.score ?? 100)}</td>
+        </tr>
+      `).join('');
+    }
+
+    function parseCsvLine(line) {
+      const result = [];
+      let cur = '', inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') inQ = !inQ;
+        else if (ch === ',' && !inQ) { result.push(cur); cur = ''; }
+        else cur += ch;
+      }
+      result.push(cur);
+      return result;
+    }
+
+    async function handleFilesSelected(fileList) {
+      const logEl = document.getElementById('importLog');
+      const importMode = document.getElementById('importDeviceCase')?.value || 'auto';
+      const files = Array.from(fileList || []);
+      const metaMap = {};
+      const csvFiles = [];
+      for (const f of files) {
+        if (f.name.endsWith('_meta.json')) {
+          try { metaMap[f.name.replace('_meta.json', '')] = JSON.parse(await f.text()); } catch (_) {}
+        } else if (f.name.endsWith('.csv')) csvFiles.push(f);
+      }
+      if (csvFiles.length === 0) return;
+
+      for (const f of csvFiles) {
+        const text = await f.text();
+        const lines = text.split(/\r?\n/).filter(l => l.trim().length > 0);
+        if (lines.length < 2) continue;
+        const headers = parseCsvLine(lines[0]);
+        const idx = (name) => headers.indexOf(name);
+        const rideId = f.name.replace('.csv', '');
+        const meta = metaMap[rideId] || {};
+
+        let detectedCase = state.activeDeviceCase || 'case3';
+        if (importMode !== 'auto') {
+          detectedCase = importMode;
+        } else if (headers.includes('hud_loss_rate') || headers.includes('hud_connected')) {
+          detectedCase = 'case3';
+        } else if (headers.includes('fps') || headers.includes('cpu_temp')) {
+          detectedCase = 'case2';
+        } else {
+          detectedCase = 'case1';
+        }
+
+        let detSum = 0, fpsSum = 0, fpsCnt = 0, maxTemp = 0, maxElapsed = 0, hardCnt = 0;
+        const series = [];
+        const newHardItems = [];
+        const step = Math.max(1, Math.floor((lines.length - 1) / 40));
+
+        for (let r = 1; r < lines.length; r++) {
+          const cols = parseCsvLine(lines[r]);
+          const get = (n, d = '') => (idx(n) >= 0 && cols[idx(n)] !== undefined) ? cols[idx(n)] : d;
+          const dets = Number(get('detections_count', 0)) || 0;
+          const fps = Number(get('fps', 0)) || 0;
+          const temp = Number(get('cpu_temp', 0)) || 0;
+          const spd = Number(get('speed_kmh', 0)) || 0;
+          const roll = Number(get('roll', get('tilt_deg', 0))) || 0;
+          const elapsed = Number(get('elapsed_sec', r)) || 0;
+          const conf = Number(get('confidence', 0)) || 0;
+          const hf = Number(get('hard_example_flag', 0)) || 0;
+
+          detSum += dets;
+          if (fps > 0) { fpsSum += fps; fpsCnt++; }
+          if (temp > maxTemp) maxTemp = temp;
+          if (elapsed > maxElapsed) maxElapsed = elapsed;
+          if (hf === 1) {
+            hardCnt++;
+            if (newHardItems.length < 15) {
+              newHardItems.push({
+                ride_id: rideId,
+                frame_id: Number(get('front_frame_id', r)) || r,
+                camera: 'front',
+                r2_image_key: `rides/${rideId}/front_${r}.jpg`,
+                detected_class: get('detected_class', get('threat_class', '')),
+                confidence: conf,
+                roll_deg: roll,
+                reason_tags: [conf > 0 && conf < 0.35 ? 'low_confidence' : null, Math.abs(roll) > 10 ? 'high_lean_angle' : null].filter(Boolean),
+                triage_status: 'pending'
+              });
+            }
+          }
+          if (r % step === 1 || lines.length <= 45) {
+            series.push({ t: `${Math.round(elapsed)}s`, speed: spd, roll, absRoll: Math.abs(roll), fps, latMs: fps > 0 ? Math.round(1000 / fps) : 0, temp });
+          }
+        }
+
+        const nRows = lines.length - 1;
+        const density = Math.round((detSum / Math.max(1, nRows)) * 100) / 100;
+        const avgFps = fpsCnt > 0 ? Math.round((fpsSum / fpsCnt) * 10) / 10 : (meta.avg_fps || 22.0);
+        const firstCols = parseCsvLine(lines[1]);
+        const getFirst = (n, d) => (idx(n) >= 0 && firstCols[idx(n)]) ? firstCols[idx(n)] : d;
+
+        const rideObj = {
+          ride_id: meta.trip_id || rideId,
+          route_id: meta.route_id || getFirst('route_id', 'R1'),
+          road_type: meta.road_type || getFirst('road_type', '都會幹道'),
+          time_slot: meta.time_slot || getFirst('time_slot', 'T3'),
+          weather: meta.weather || getFirst('weather', 'W0'),
+          illumination: meta.illumination || getFirst('illumination', 'Daylight'),
+          traffic_density: meta.traffic_density !== undefined ? meta.traffic_density : density,
+          traffic_level: meta.traffic_level || (density < 5 ? 'Low' : density <= 15 ? 'Medium' : 'High'),
+          split_group: 'train',
+          model_version: meta.model_version || 'M0',
+          device_case: meta.device_case || detectedCase,
+          duration_sec: meta.duration_sec || Math.round(maxElapsed),
+          distance_km: 0,
+          avg_fps: avgFps,
+          avg_latency_ms: avgFps > 0 ? Math.round((1000 / avgFps) * 10) / 10 : 40,
+          max_cpu_temp: Math.round(maxTemp * 10) / 10,
+          hard_example_count: meta.hard_example_count !== undefined ? meta.hard_example_count : hardCnt
+        };
+
+        state.rides = [rideObj, ...state.rides.filter(x => x.ride_id !== rideObj.ride_id)];
+        state.telemetryByRide[rideObj.ride_id] = series;
+        state.hardExamples = [...newHardItems, ...state.hardExamples];
+        state.importedQueue.push({ ride: rideObj, hardItems: newHardItems });
+        logEl.innerHTML += `<div class="text-[#4ade80]">[OK] ${escapeHtml(f.name)} | ${nRows} rows | ${escapeHtml((DEVICE_CASES[rideObj.device_case] || DEVICE_CASES.case3).label)} | Hard=${rideObj.hard_example_count}</div>`;
+      }
+
+      state.sourceLabel = '本地實測 CSV 已載入 (待寫入 D1)';
+      state.selectedRideId = state.importedQueue[state.importedQueue.length - 1]?.ride.ride_id || state.selectedRideId;
+      document.getElementById('pushImportedBtn').disabled = state.importedQueue.length === 0;
+      renderAll();
+    }
+
+    async function pushImportedRidesToD1() {
+      const logEl = document.getElementById('importLog');
+      if (state.importedQueue.length === 0) return;
+      try {
+        for (const item of state.importedQueue) {
+          await cfQuery('nr_rides', { op: 'upsert', onConflict: 'ride_id', rows: [item.ride] });
+          if (item.hardItems.length > 0) {
+            await cfQuery('nr_hard_examples', { op: 'insert', rows: item.hardItems });
+          }
+          logEl.innerHTML += `<div class="text-[#60a5fa]">[SYNC] 已寫入 Cloudflare D1: ${escapeHtml(item.ride.ride_id)}</div>`;
+        }
+        state.importedQueue = [];
+        document.getElementById('pushImportedBtn').disabled = true;
+        await syncFromCloudflare(true);
+      } catch (err) {
+        logEl.innerHTML += `<div class="text-[#f87171]">[ERR] D1 寫入失敗: ${escapeHtml(err.message || err)}</div>`;
+      }
+    }
+
+    function toggleSettingsModal(show) {
+      const m = document.getElementById('settingsModal');
+      if (show) {
+        document.getElementById('cfgWorkerUrl').value = getWorkerUrl();
+        m.classList.remove('hidden');
+        m.classList.add('flex');
+      } else {
+        m.classList.add('hidden');
+        m.classList.remove('flex');
+      }
+    }
+
+    function saveSettings() {
+      localStorage.setItem(STORAGE_WORKER_KEY, document.getElementById('cfgWorkerUrl').value.trim());
+      toggleSettingsModal(false);
+      syncFromCloudflare(false);
+    }
+
+    function renderAll() {
+      renderConnectionBar();
+      renderBadge();
+      renderDeviceStatus();
+      renderTodos();
+      renderOverview();
+      renderRidesTable();
+      renderHardGallery();
+      renderBenchmark();
+      renderAppFleet();
+    }
+
+    const dz = document.getElementById('dropZone');
+    dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('border-[#3b82f6]'); });
+    dz.addEventListener('dragleave', () => dz.classList.remove('border-[#3b82f6]'));
+    dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('border-[#3b82f6]'); handleFilesSelected(e.dataTransfer.files); });
+
+    document.getElementById('todoCaseInput').value = state.activeDeviceCase;
+    loadDemoData(false);
+    syncFromCloudflare(true);
+    setInterval(() => checkConnectionOnly(), 30000);
+  </script>
+</body>
+</html>

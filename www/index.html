@@ -8,7 +8,7 @@
 
     <!-- 修正：允許地圖圖塊載入與混合內容 -->
     <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self' data: gap: cdvfile: https://ssl.gstatic.com 'unsafe-eval'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net ; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.basemaps.cartocdn.com https://*.tile.openstreetmap.org https://unpkg.com; connect-src * https://*.supabase.co wss://*.supabase.co;">
+        content="default-src 'self' data: gap: cdvfile: https://ssl.gstatic.com 'unsafe-eval'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net ; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.basemaps.cartocdn.com https://*.tile.openstreetmap.org https://unpkg.com; connect-src * https://*.workers.dev https://*.pages.dev;">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <title>V.I.S.O.R. MK-XXV</title>
@@ -47,8 +47,8 @@
     <link rel="stylesheet" href="lib/css/leaflet.css" />
     <script src="lib/js/leaflet.js"></script>
 
-    <!-- Supabase (Local) -->
-    <script src="lib/js/supabase.min.js"></script>
+    <!-- Cloudflare Worker + D1 Client (Local) -->
+    <script src="lib/js/CloudflareClient.js"></script>
 
     <!-- Cordova 核心 (打包後自動生效) -->
     <script src="cordova.js"></script>
@@ -600,18 +600,17 @@
         const Recharts = window.Recharts || null;
         const { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area } = Recharts || {};
 
-        // --- Supabase 初始化區塊 ---
-        const supabaseUrl = 'https://klocpegynqrkrsggtdpa.supabase.co';
-        const supabaseKey = 'sb_publishable_F8milukMYwEBxDjyAOb3KQ_38jmgTpB';
+        // --- Cloudflare Workers + D1 初始化區塊 ---
+        const cloudflareWorkerUrl = 'https://visor-api.842679135jjj.workers.dev';
 
-        // 使用 window.supabase 確保在 Cordova 環境中正確抓取全域物件
-        const _supabase = window.supabase ? window.supabase.createClient(supabaseUrl, supabaseKey) : null;
+        // 保持 _supabase / supabase 介面相容，無痛切換至 Cloudflare Worker + D1
+        const _supabase = window.CloudflareClient ? window.CloudflareClient.createClient(cloudflareWorkerUrl) : null;
         const supabase = _supabase;
 
         if (_supabase) {
-            logToScreen("V.I.S.O.R. Supabase 雲端模組已就緒");
+            logToScreen("V.I.S.O.R. Cloudflare D1 雲端模組已就緒");
         } else {
-            logToScreen("Supabase SDK 載入失敗，請檢查網路或 CSP 設定", true);
+            logToScreen("Cloudflare 雲端模組載入失敗，請檢查網路或 CSP 設定", true);
         }
         // -------------------------
 
@@ -3797,6 +3796,7 @@
             }, [darkMode]);
             const socketRef = useRef(null);
             const btRef = useRef(null); // Tracks active Bluetooth connection
+            const btWriteErrCountRef = useRef(0);
             const lastBtRxTimeRef = useRef(Date.now());
             const isWizardLoadingRef = useRef(false);
             const lastCalibReqTimeRef = useRef(0);
@@ -4393,8 +4393,19 @@
             // --- 實車路測與安裝校正指令發送 ---
             const sendPiCommand = (actionObj) => {
                 const cmd = JSON.stringify(actionObj) + "\n";
-                if (window.bluetoothSerial) {
-                    window.bluetoothSerial.write(cmd, () => {}, (err) => console.warn("BT write err:", err));
+                if (window.bluetoothSerial && btRef.current) {
+                    window.bluetoothSerial.write(
+                        cmd,
+                        () => { btWriteErrCountRef.current = 0; },
+                        (err) => {
+                            btWriteErrCountRef.current += 1;
+                            console.warn("BT write err:", err, "count:", btWriteErrCountRef.current);
+                            if (btWriteErrCountRef.current >= 5) {
+                                btRef.current = null;
+                                lastBtRxTimeRef.current = 0;
+                            }
+                        }
+                    );
                 }
                 if (socketRef && socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
                     socketRef.current.send(JSON.stringify(actionObj));
@@ -5399,6 +5410,7 @@
                                     logToScreen("BT Link SUCCESS!");
                                     btConnected = true;
                                     btRef.current = window.bluetoothSerial;
+                                    btWriteErrCountRef.current = 0;
                                     lastBtRxTimeRef.current = Date.now();
                                     setIsConnected(true);
                                     setSystemStatus(prev => ({ ...prev, pi5: true }));
