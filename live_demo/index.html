@@ -1,0 +1,1952 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>V.I.S.O.R. Autonomous Spatial Telemetry</title>
+    <!-- Fonts & Morphicons (Strictly NO Emojis) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700&family=Noto+Sans+TC:wght@300;400;500;700&family=Sora:wght@300;400;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+
+    <style>
+        :root {
+            --bg-deep: #04070d;
+            --glass-bg: linear-gradient(155deg, rgba(22, 32, 52, 0.58) 0%, rgba(10, 15, 28, 0.42) 100%);
+            --glass-card-hover: linear-gradient(155deg, rgba(28, 42, 68, 0.68) 0%, rgba(14, 21, 38, 0.52) 100%);
+            --glass-border: rgba(255, 255, 255, 0.08);
+            --glass-highlight: rgba(255, 255, 255, 0.14);
+            --accent-cyan: #38bdf8;
+            --accent-teal: #2dd4bf;
+            --accent-blue: #3b82f6;
+            --accent-indigo: #6366f1;
+            --alert-safe: #10b981;
+            --alert-caution: #facc15;
+            --alert-warning: #fb923c;
+            --alert-critical: #f43f5e;
+            --text-primary: #f8fafc;
+            --text-secondary: #94a3b8;
+            --text-dim: #64748b;
+            --font-sans: 'Sora', 'Inter', 'Noto Sans TC', sans-serif;
+            --font-mono: 'Fira Code', monospace;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+        }
+
+        body {
+            background-color: var(--bg-deep);
+            color: var(--text-primary);
+            font-family: var(--font-sans);
+            height: 100vh;
+            width: 100vw;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            position: relative;
+        }
+
+        /* =========================================================
+           Immersive Multi-Layer Ambient Background & Gradient Glows
+           ========================================================= */
+        .ambient-bg {
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+            pointer-events: none;
+            overflow: hidden;
+            background:
+                radial-gradient(circle at 50% 42%, rgba(14, 165, 233, 0.11) 0%, rgba(15, 23, 42, 0.04) 45%, transparent 75%),
+                radial-gradient(circle at 12% 18%, rgba(45, 212, 191, 0.08) 0%, transparent 50%),
+                radial-gradient(circle at 88% 82%, rgba(99, 102, 241, 0.09) 0%, transparent 55%),
+                linear-gradient(180deg, #03060c 0%, #070d19 50%, #04070f 100%);
+        }
+
+        /* Subtle Micro-Grid Texture */
+        .ambient-grid {
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+            pointer-events: none;
+            background-image: 
+                linear-gradient(rgba(255, 255, 255, 0.018) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255, 255, 255, 0.018) 1px, transparent 1px);
+            background-size: 36px 36px;
+            mask-image: radial-gradient(circle at 50% 50%, black 30%, transparent 90%);
+            -webkit-mask-image: radial-gradient(circle at 50% 50%, black 30%, transparent 90%);
+        }
+
+        /* Floating Soft Glow Orbs */
+        .ambient-orb {
+            position: fixed;
+            border-radius: 50%;
+            filter: blur(85px);
+            pointer-events: none;
+            z-index: 0;
+            transition: background 0.6s ease, opacity 0.6s ease;
+        }
+        .orb-center {
+            width: 520px;
+            height: 520px;
+            left: 50%;
+            top: 48%;
+            transform: translate(-50%, -50%);
+            background: radial-gradient(circle, rgba(56, 189, 248, 0.12), transparent 70%);
+        }
+        .orb-left {
+            width: 340px;
+            height: 440px;
+            left: -80px;
+            top: 25%;
+            background: radial-gradient(circle, rgba(45, 212, 191, 0.07), transparent 70%);
+        }
+        .orb-right {
+            width: 340px;
+            height: 440px;
+            right: -80px;
+            top: 25%;
+            background: radial-gradient(circle, rgba(59, 130, 246, 0.07), transparent 70%);
+        }
+
+        /* Screen Edge Blindspot Ambient Lighting */
+        .edge-aura {
+            position: fixed;
+            pointer-events: none;
+            z-index: 90;
+            opacity: 0;
+            transition: opacity 0.3s ease;
+        }
+        .edge-left {
+            top: 0; left: 0; bottom: 0; width: 28px;
+            background: linear-gradient(90deg, rgba(251, 146, 60, 0.55), transparent);
+        }
+        .edge-right {
+            top: 0; right: 0; bottom: 0; width: 28px;
+            background: linear-gradient(-90deg, rgba(251, 146, 60, 0.55), transparent);
+        }
+        .edge-bottom {
+            bottom: 0; left: 0; right: 0; height: 24px;
+            background: linear-gradient(0deg, rgba(244, 63, 94, 0.65), transparent);
+        }
+        .edge-aura.pulse-amber {
+            opacity: 1;
+            animation: edgeBreath 1.1s infinite alternate ease-in-out;
+        }
+        .edge-aura.pulse-red {
+            opacity: 1;
+            background: linear-gradient(90deg, rgba(244, 63, 94, 0.8), transparent);
+            animation: edgeBreath 0.55s infinite alternate ease-in-out;
+        }
+        .edge-right.pulse-red {
+            background: linear-gradient(-90deg, rgba(244, 63, 94, 0.8), transparent);
+        }
+        @keyframes edgeBreath {
+            0% { opacity: 0.35; }
+            100% { opacity: 1; }
+        }
+
+        /* =========================================================
+           Minimalist Low-Profile Header (Logo + V.I.S.O.R.)
+           ========================================================= */
+        header {
+            height: 46px;
+            padding: 0 22px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            z-index: 20;
+            background: rgba(6, 10, 19, 0.45);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            flex-shrink: 0;
+        }
+
+        .brand-identity {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            opacity: 0.88;
+            transition: opacity 0.2s;
+        }
+        .brand-identity:hover {
+            opacity: 1;
+        }
+        .brand-logo {
+            height: 20px;
+            width: auto;
+            object-fit: contain;
+            filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.25));
+        }
+        .brand-title {
+            font-size: 13px;
+            font-weight: 600;
+            letter-spacing: 3.5px;
+            color: #e2e8f0;
+        }
+        .brand-divider {
+            width: 1px;
+            height: 12px;
+            background: rgba(255, 255, 255, 0.14);
+            margin: 0 4px;
+        }
+        .brand-sub {
+            font-size: 10.5px;
+            font-weight: 400;
+            letter-spacing: 1.5px;
+            color: var(--text-dim);
+            text-transform: uppercase;
+        }
+
+        .header-controls {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .glass-pill-btn {
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            color: var(--text-secondary);
+            padding: 5px 12px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 500;
+            letter-spacing: 0.4px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            transition: all 0.25s ease;
+            backdrop-filter: blur(12px);
+        }
+        .glass-pill-btn:hover {
+            background: rgba(255, 255, 255, 0.09);
+            color: var(--text-primary);
+            border-color: rgba(56, 189, 248, 0.35);
+        }
+        .glass-pill-btn.active {
+            background: rgba(56, 189, 248, 0.14);
+            color: var(--accent-cyan);
+            border-color: rgba(56, 189, 248, 0.4);
+        }
+
+        .control-capsule {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 999px;
+            padding: 3px 10px 3px 12px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+            transition: border-color 0.2s;
+        }
+        .control-capsule:hover {
+            border-color: rgba(56, 189, 248, 0.4);
+        }
+        .sleek-select-header {
+            background: transparent;
+            border: none;
+            color: var(--text-primary);
+            font-size: 11px;
+            font-weight: 600;
+            font-family: var(--font-sans);
+            outline: none;
+            cursor: pointer;
+            padding: 2px 4px;
+        }
+        .sleek-select-header option {
+            background: #0b1120;
+            color: #f8fafc;
+        }
+
+        /* =========================================================
+           Main 3-Column Symmetrical Cockpit Layout
+           ========================================================= */
+        main {
+            flex: 1;
+            display: grid;
+            grid-template-columns: 1.05fr 1.15fr 1.05fr;
+            gap: 14px;
+            padding: 14px 20px 16px 20px;
+            z-index: 10;
+            overflow: hidden;
+            min-height: 0;
+        }
+
+        .col-stack {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            min-height: 0;
+            height: 100%;
+        }
+
+        /* =========================================================
+           Soft Gradient Glass Card Architecture (SpaceX / Tesla)
+           ========================================================= */
+        .glass-card {
+            background: var(--glass-bg);
+            backdrop-filter: blur(26px) saturate(150%);
+            -webkit-backdrop-filter: blur(26px) saturate(150%);
+            border: 1px solid var(--glass-border);
+            border-radius: 16px;
+            padding: 14px 16px;
+            box-shadow: 
+                inset 0 1px 0 0 var(--glass-highlight),
+                0 16px 36px -12px rgba(0, 0, 0, 0.6);
+            display: flex;
+            flex-direction: column;
+            position: relative;
+            overflow: hidden;
+            transition: border-color 0.3s ease, box-shadow 0.3s ease;
+        }
+        .glass-card::before {
+            content: '';
+            position: absolute;
+            top: 0; left: 0; right: 0;
+            height: 1px;
+            background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+            pointer-events: none;
+        }
+        .glass-card:hover {
+            border-color: rgba(255, 255, 255, 0.14);
+        }
+
+        .card-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 10px;
+            flex-shrink: 0;
+        }
+        .card-title {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 1.2px;
+            text-transform: uppercase;
+            color: var(--text-secondary);
+        }
+        .card-title i {
+            color: var(--accent-cyan);
+            font-size: 12px;
+        }
+        .card-badge {
+            font-family: var(--font-mono);
+            font-size: 10px;
+            font-weight: 600;
+            padding: 2px 8px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            color: var(--text-secondary);
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+
+        /* =========================================================
+           Camera Optics Card
+           ========================================================= */
+        .cam-card {
+            flex: 1.25;
+            min-height: 0;
+        }
+
+        .cam-viewport {
+            flex: 1;
+            background: rgba(4, 7, 13, 0.75);
+            border-radius: 11px;
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            overflow: hidden;
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 0;
+        }
+        .cam-viewport img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            display: block;
+        }
+
+        /* Floating HUD Overlay inside Camera Viewport */
+        .cam-hud-overlay {
+            position: absolute;
+            inset: 10px;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+        .cam-top-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .status-chip {
+            background: rgba(8, 13, 24, 0.72);
+            backdrop-filter: blur(8px);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 999px;
+            padding: 3px 10px;
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 0.6px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .status-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--alert-safe);
+            box-shadow: 0 0 8px var(--alert-safe);
+        }
+
+        .cam-footer-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-top: 10px;
+            gap: 8px;
+            flex-shrink: 0;
+        }
+
+        .sleek-select {
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid rgba(255, 255, 255, 0.09);
+            color: var(--text-primary);
+            padding: 5px 10px;
+            border-radius: 8px;
+            font-size: 11px;
+            font-family: var(--font-sans);
+            outline: none;
+            cursor: pointer;
+            transition: border-color 0.2s;
+            flex: 1;
+        }
+        .sleek-select:hover, .sleek-select:focus {
+            border-color: var(--accent-cyan);
+        }
+        .sleek-select option {
+            background: #0d1526;
+            color: #f8fafc;
+        }
+
+        /* =========================================================
+           Interactive Graphic Bar Components (SpaceX / Tesla Style)
+           ========================================================= */
+        .metrics-card {
+            flex: 0.95;
+            justify-content: space-between;
+        }
+
+        .bar-group {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            flex: 1;
+            justify-content: space-around;
+        }
+
+        .graphic-bar-item {
+            background: rgba(255, 255, 255, 0.025);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            border-radius: 10px;
+            padding: 8px 11px;
+            transition: background 0.2s, border-color 0.2s;
+        }
+        .graphic-bar-item:hover {
+            background: rgba(255, 255, 255, 0.045);
+            border-color: rgba(56, 189, 248, 0.22);
+        }
+
+        .bar-meta {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 6px;
+        }
+        .bar-label {
+            font-size: 10.5px;
+            font-weight: 500;
+            color: var(--text-secondary);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .bar-label i {
+            color: var(--accent-teal);
+            font-size: 11px;
+        }
+        .bar-value {
+            font-family: var(--font-mono);
+            font-size: 11px;
+            font-weight: 600;
+            color: var(--text-primary);
+        }
+
+        /* Smooth Gradient Track Bar */
+        .bar-track {
+            width: 100%;
+            height: 6px;
+            background: rgba(255, 255, 255, 0.06);
+            border-radius: 999px;
+            overflow: hidden;
+            position: relative;
+        }
+        .bar-fill {
+            height: 100%;
+            border-radius: 999px;
+            background: linear-gradient(90deg, var(--accent-blue), var(--accent-cyan), var(--accent-teal));
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.45);
+            transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .bar-fill.amber {
+            background: linear-gradient(90deg, #f59e0b, #fb923c);
+            box-shadow: 0 0 10px rgba(251, 146, 60, 0.45);
+        }
+        .bar-fill.crimson {
+            background: linear-gradient(90deg, #e11d48, #f43f5e);
+            box-shadow: 0 0 10px rgba(244, 63, 94, 0.55);
+        }
+
+        /* Segmented Block Bar (SpaceX Telemetry Blocks) */
+        .segmented-bar {
+            display: grid;
+            grid-template-columns: repeat(12, 1fr);
+            gap: 3px;
+            height: 6px;
+        }
+        .seg-block {
+            background: rgba(255, 255, 255, 0.07);
+            border-radius: 2px;
+            transition: background 0.25s ease, box-shadow 0.25s ease;
+        }
+        .seg-block.on {
+            background: var(--accent-cyan);
+            box-shadow: 0 0 6px rgba(56, 189, 248, 0.4);
+        }
+        .seg-block.on-teal {
+            background: var(--accent-teal);
+            box-shadow: 0 0 6px rgba(45, 212, 191, 0.4);
+        }
+
+        /* 4-Tier Schmitt State Pills */
+        .state-steps {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 5px;
+            margin-top: 2px;
+        }
+        .state-step {
+            text-align: center;
+            padding: 4px 0;
+            border-radius: 6px;
+            font-family: var(--font-mono);
+            font-size: 9.5px;
+            font-weight: 600;
+            background: rgba(255, 255, 255, 0.04);
+            color: var(--text-dim);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            transition: all 0.25s ease;
+        }
+        .state-step.active-safe {
+            background: rgba(16, 185, 129, 0.18);
+            color: var(--alert-safe);
+            border-color: rgba(16, 185, 129, 0.45);
+            box-shadow: 0 0 10px rgba(16, 185, 129, 0.2);
+        }
+        .state-step.active-caution {
+            background: rgba(250, 204, 21, 0.18);
+            color: var(--alert-caution);
+            border-color: rgba(250, 204, 21, 0.45);
+            box-shadow: 0 0 10px rgba(250, 204, 21, 0.2);
+        }
+        .state-step.active-warning {
+            background: rgba(251, 146, 60, 0.2);
+            color: var(--alert-warning);
+            border-color: rgba(251, 146, 60, 0.5);
+            box-shadow: 0 0 12px rgba(251, 146, 60, 0.25);
+        }
+        .state-step.active-critical {
+            background: rgba(244, 63, 94, 0.25);
+            color: var(--alert-critical);
+            border-color: rgba(244, 63, 94, 0.6);
+            box-shadow: 0 0 14px rgba(244, 63, 94, 0.35);
+        }
+
+        /* =========================================================
+           CENTERPIECE: Omni-Perception Spatial Radar Card
+           ========================================================= */
+        .radar-master-card {
+            flex: 1.45;
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+            background: linear-gradient(165deg, rgba(18, 28, 48, 0.68) 0%, rgba(7, 12, 24, 0.55) 100%);
+        }
+
+        .radar-stage {
+            flex: 1;
+            position: relative;
+            border-radius: 12px;
+            background: radial-gradient(circle at 50% 50%, rgba(14, 165, 233, 0.08) 0%, rgba(4, 8, 16, 0.65) 75%);
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            min-height: 0;
+        }
+        #radarCanvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        /* Sector Intensity Mini-Bars below Radar */
+        .sector-strip {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 8px;
+            margin-top: 10px;
+            flex-shrink: 0;
+        }
+        .sector-pill {
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            border-radius: 8px;
+            padding: 6px 8px;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        .sector-pill-head {
+            display: flex;
+            justify-content: space-between;
+            font-size: 9.5px;
+            color: var(--text-secondary);
+            font-weight: 600;
+        }
+        .sector-mini-track {
+            height: 4px;
+            background: rgba(255, 255, 255, 0.07);
+            border-radius: 99px;
+            overflow: hidden;
+        }
+        .sector-mini-fill {
+            height: 100%;
+            width: 15%;
+            background: var(--accent-teal);
+            border-radius: 99px;
+            transition: width 0.2s ease, background 0.2s ease;
+        }
+
+        /* =========================================================
+           Flight Dynamics & E-SOS Interactive Card (Center Bottom)
+           ========================================================= */
+        .dynamics-card {
+            flex: 0.75;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        .dynamics-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            flex: 1;
+            align-items: center;
+        }
+
+        .gauge-widget {
+            background: rgba(255, 255, 255, 0.025);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            border-radius: 11px;
+            padding: 8px 10px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            height: 100%;
+        }
+
+        .gauge-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+        }
+        .gauge-title {
+            font-size: 10px;
+            color: var(--text-secondary);
+            font-weight: 600;
+            letter-spacing: 0.6px;
+        }
+        .gauge-readout {
+            font-family: var(--font-mono);
+            font-size: 18px;
+            font-weight: 700;
+            color: var(--text-primary);
+        }
+        .gauge-unit {
+            font-size: 10px;
+            color: var(--text-dim);
+            font-weight: 500;
+            margin-left: 2px;
+        }
+
+        /* Interactive Range Slider (Tesla UI Slider) */
+        .interactive-slider {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            height: 5px;
+            background: rgba(255, 255, 255, 0.09);
+            border-radius: 99px;
+            outline: none;
+            cursor: pointer;
+            margin-top: 6px;
+        }
+        .interactive-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 13px;
+            height: 13px;
+            border-radius: 50%;
+            background: var(--text-primary);
+            border: 2px solid var(--accent-cyan);
+            box-shadow: 0 0 8px rgba(56, 189, 248, 0.7);
+            cursor: pointer;
+            transition: transform 0.15s;
+        }
+        .interactive-slider::-webkit-slider-thumb:hover {
+            transform: scale(1.2);
+        }
+
+        /* Artificial Horizon Tilt Visualizer */
+        .horizon-bar-wrap {
+            height: 18px;
+            background: rgba(4, 8, 16, 0.65);
+            border-radius: 6px;
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            position: relative;
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .horizon-line {
+            width: 75%;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, var(--accent-cyan), transparent);
+            transition: transform 0.15s ease-out, background 0.2s;
+        }
+        .horizon-center-mark {
+            position: absolute;
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            border: 1.5px solid var(--text-primary);
+        }
+
+        /* E-SOS Action Strip */
+        .sos-strip {
+            margin-top: 8px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-shrink: 0;
+        }
+        .sos-trigger-btn {
+            flex: 1;
+            background: linear-gradient(135deg, rgba(225, 29, 72, 0.22), rgba(159, 18, 57, 0.32));
+            border: 1px solid rgba(244, 63, 94, 0.45);
+            color: #fda4af;
+            padding: 7px 12px;
+            border-radius: 9px;
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 0.5px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            transition: all 0.25s ease;
+            position: relative;
+            overflow: hidden;
+        }
+        .sos-trigger-btn:hover {
+            background: linear-gradient(135deg, rgba(225, 29, 72, 0.38), rgba(159, 18, 57, 0.5));
+            color: #ffffff;
+            border-color: var(--alert-critical);
+            box-shadow: 0 0 18px rgba(244, 63, 94, 0.35);
+        }
+        .sos-progress-overlay {
+            position: absolute;
+            left: 0; top: 0; bottom: 0;
+            width: 0%;
+            background: rgba(244, 63, 94, 0.35);
+            pointer-events: none;
+            transition: width 0.1s linear;
+        }
+
+        /* Emergency SMS Modal */
+        #sosModal {
+            position: fixed;
+            inset: 0;
+            background: rgba(3, 6, 12, 0.82);
+            backdrop-filter: blur(16px);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 999;
+        }
+        .sos-modal-card {
+            background: linear-gradient(160deg, rgba(30, 12, 20, 0.92), rgba(14, 7, 12, 0.95));
+            border: 1px solid rgba(244, 63, 94, 0.5);
+            border-radius: 20px;
+            width: 460px;
+            padding: 26px;
+            text-align: center;
+            box-shadow: 0 25px 60px -15px rgba(244, 63, 94, 0.45);
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Ambient Translucent Background & Glowing Orbs -->
+    <div class="ambient-bg"></div>
+    <div class="ambient-grid"></div>
+    <div class="ambient-orb orb-center" id="ambientCenterOrb"></div>
+    <div class="ambient-orb orb-left"></div>
+    <div class="ambient-orb orb-right"></div>
+
+    <!-- Screen Edge Blindspot Auras -->
+    <div class="edge-aura edge-left" id="edgeLeft"></div>
+    <div class="edge-aura edge-right" id="edgeRight"></div>
+    <div class="edge-aura edge-bottom" id="edgeBottom"></div>
+
+    <!-- Minimalist Low-Profile Header -->
+    <header>
+        <div class="brand-identity">
+            <img src="/logo.png?v=3" alt="VISOR" class="brand-logo" style="width: 28px; height: 28px; border-radius: 7px; object-fit: cover; box-shadow: 0 0 12px rgba(56, 189, 248, 0.35);" onerror="this.style.display='none'">
+            <span class="brand-title">V.I.S.O.R.</span>
+            <div class="brand-divider"></div>
+            <span class="brand-sub">Autonomous Spatial Telemetry</span>
+        </div>
+
+        <div class="header-controls">
+            <!-- AI Model Selector -->
+            <div class="control-capsule" title="Switch AI Inference Model">
+                <i class="fa-solid fa-brain" style="color:var(--accent-cyan); font-size:12px;"></i>
+                <span style="font-size:11px; font-weight:600; color:var(--text-secondary); letter-spacing:0.5px;">MODEL:</span>
+                <select class="sleek-select-header" id="modelChoiceSelect" onchange="changeModel(this.value)">
+                    <option value="yolo26n_tw_titan" selected>yolo26n_tw_titan (台灣道路實戰模型)</option>
+                    <option value="ensemble">YOLO26n Ensemble (Titan + COCO 雙模融合)</option>
+                    <option value="yolo26n_coco">yolo26n_coco (通用模型·室內高敏)</option>
+                    <option value="yolo11n">yolo11n (Baseline 基準對比)</option>
+                </select>
+            </div>
+
+            <!-- Sensitivity Selector -->
+            <div class="control-capsule" title="Adjust AI Detection Sensitivity / Confidence Threshold">
+                <i class="fa-solid fa-sliders" style="color:var(--accent-teal); font-size:12px;"></i>
+                <span style="font-size:11px; font-weight:600; color:var(--text-secondary); letter-spacing:0.5px;">SENSITIVITY:</span>
+                <select class="sleek-select-header" id="confChoiceSelect" onchange="changeConfidence(this.value)">
+                    <option value="0.12">Ultra (0.12 · 極度敏感)</option>
+                    <option value="0.16" selected>High (0.16 · 建議預設)</option>
+                    <option value="0.22">Balanced (0.22 · 標準平衡)</option>
+                    <option value="0.30">Strict (0.30 · 嚴格抗噪)</option>
+                </select>
+            </div>
+
+            <button class="glass-pill-btn" onclick="swapCameras()" title="一鍵對調前後鏡頭畫面 (Swap Front & Rear Cameras)">
+                <i class="fa-solid fa-right-left"></i>
+                <span>SWAP CAMS</span>
+            </button>
+
+            <a href="/calibration" target="_blank" class="glass-pill-btn" style="text-decoration:none;" title="開啟 A4 實體模型車定位圖與校準台 (A4 Calibration Mat)">
+                <i class="fa-solid fa-map-location-dot"></i>
+                <span>A4 定位圖</span>
+            </a>
+
+            <button class="glass-pill-btn active" id="audioToggleBtn" onclick="toggleAudio()">
+                <i class="fa-solid fa-volume-high" id="audioIcon"></i>
+                <span id="audioText">AUDIO ON</span>
+            </button>
+            <button class="glass-pill-btn" onclick="toggleFullScreen()">
+                <i class="fa-solid fa-expand"></i>
+                <span>FULLSCREEN</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- 3-Column Cockpit Layout -->
+    <main>
+
+        <!-- ==================== LEFT WING: FRONT OPTICS & NEURAL BARS ==================== -->
+        <div class="col-stack">
+            <!-- Card 1: Front 120° Optics -->
+            <div class="glass-card cam-card">
+                <div class="card-header">
+                    <div class="card-title">
+                        <i class="fa-solid fa-eye"></i>
+                        <span>Front Optics · 120° FOV</span>
+                    </div>
+                    <div class="card-badge">
+                        <span id="frontFpsVal">30.0</span> FPS
+                    </div>
+                </div>
+
+                <div class="cam-viewport">
+                    <img src="/stream/front" id="frontStreamImg" alt="Front Stream 120" onerror="reloadStream('front')">
+                    <div class="cam-hud-overlay">
+                        <div class="cam-top-row">
+                            <div class="status-chip">
+                                <span class="status-dot" id="frontDot"></span>
+                                <span id="frontThreatText">SAFE CORRIDOR</span>
+                            </div>
+                            <div class="status-chip" style="font-family:var(--font-mono);">
+                                384×288 4:3
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="cam-footer-bar">
+                    <select class="sleek-select" id="frontSourceSelect" onchange="changeSource('front', this.value)">
+                        <option value="2" selected>USB Camera 2 (外接 120° 鏡頭 · 模型車視角)</option>
+                        <option value="1">USB Camera 1 (外接 160° 魚眼鏡頭 · 全景視角)</option>
+                        <option value="0">USB Camera 0 (筆電紅外線 / 備用鏡頭)</option>
+                        <option value="sample_videos/f0ace550-ad5d-424a-8c45-6999318bcd10.mp4">Simulation · Urban Traffic (f0ace550)</option>
+                        <option value="sample_videos/50c9816b-2b53-4705-8c76-3b6c94c46ed9.mp4">Simulation · Highway Express (50c9816b)</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- Card 2: Neural Pipeline Real-Time Graphic Bars -->
+            <div class="glass-card metrics-card">
+                <div class="card-header">
+                    <div class="card-title">
+                        <i class="fa-solid fa-microchip"></i>
+                        <span>Edge Neural Pipeline · Real-Time</span>
+                    </div>
+                    <div class="card-badge" id="meanConfBadge">LIVE CPU</div>
+                </div>
+
+                <div class="bar-group">
+                    <!-- Bar 1: Front 120° YOLO26n Real-Time Inference Latency -->
+                    <div class="graphic-bar-item">
+                        <div class="bar-meta">
+                            <span class="bar-label"><i class="fa-solid fa-bolt"></i> Front 120° YOLO26n Latency</span>
+                            <span class="bar-value" id="yoloMsVal">9.4 ms</span>
+                        </div>
+                        <div class="bar-track">
+                            <div class="bar-fill" id="yoloMsBar" style="width: 78%;"></div>
+                        </div>
+                    </div>
+
+                    <!-- Bar 2: Rear 160° Multi-Scale Zoom Inference Latency -->
+                    <div class="graphic-bar-item">
+                        <div class="bar-meta">
+                            <span class="bar-label"><i class="fa-solid fa-expand"></i> Rear 160° Multi-Scale Inference</span>
+                            <span class="bar-value" id="rearYoloMsVal">14.2 ms</span>
+                        </div>
+                        <div class="segmented-bar" id="rearYoloSegBar">
+                            <div class="seg-block on"></div><div class="seg-block on"></div><div class="seg-block on"></div>
+                            <div class="seg-block on"></div><div class="seg-block on"></div><div class="seg-block on"></div>
+                            <div class="seg-block on"></div><div class="seg-block on"></div><div class="seg-block on"></div>
+                            <div class="seg-block"></div><div class="seg-block"></div><div class="seg-block"></div>
+                        </div>
+                    </div>
+
+                    <!-- Bar 3: End-to-End Frame Pipeline Latency -->
+                    <div class="graphic-bar-item">
+                        <div class="bar-meta">
+                            <span class="bar-label"><i class="fa-solid fa-gauge-high"></i> End-to-End Pipeline Latency</span>
+                            <span class="bar-value" id="e2eLatVal" style="color:var(--accent-teal);">18.5 ms</span>
+                        </div>
+                        <div class="bar-track">
+                            <div class="bar-fill" id="e2eLatBar" style="width: 68%; background: linear-gradient(90deg, var(--accent-teal), var(--accent-cyan));"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ==================== CENTERPIECE: 280° SPATIAL RADAR & DYNAMICS ==================== -->
+        <div class="col-stack">
+            <!-- Card 3: Center Omni-Perception Spatial Radar -->
+            <div class="glass-card radar-master-card">
+                <div class="card-header">
+                    <div class="card-title">
+                        <i class="fa-solid fa-compass"></i>
+                        <span>Spatial Threat Radar · 280° FOV</span>
+                    </div>
+                    <div class="card-badge" id="radarTargetBadge" style="color:var(--accent-cyan); border-color:rgba(56,189,248,0.3);">
+                        0 ACTIVE TARGETS
+                    </div>
+                </div>
+
+                <div class="radar-stage" id="radarStageWrap">
+                    <canvas id="radarCanvas"></canvas>
+                </div>
+
+                <!-- 4 Directional Sector Intensity Bars -->
+                <div class="sector-strip">
+                    <div class="sector-pill">
+                        <div class="sector-pill-head">
+                            <span>FRONT-L</span>
+                            <span id="secFlTxt">0%</span>
+                        </div>
+                        <div class="sector-mini-track">
+                            <div class="sector-mini-fill" id="secFlBar"></div>
+                        </div>
+                    </div>
+                    <div class="sector-pill">
+                        <div class="sector-pill-head">
+                            <span>FRONT-R</span>
+                            <span id="secFrTxt">0%</span>
+                        </div>
+                        <div class="sector-mini-track">
+                            <div class="sector-mini-fill" id="secFrBar"></div>
+                        </div>
+                    </div>
+                    <div class="sector-pill">
+                        <div class="sector-pill-head">
+                            <span>BLIND-L</span>
+                            <span id="secRlTxt">0%</span>
+                        </div>
+                        <div class="sector-mini-track">
+                            <div class="sector-mini-fill" id="secRlBar"></div>
+                        </div>
+                    </div>
+                    <div class="sector-pill">
+                        <div class="sector-pill-head">
+                            <span>BLIND-R</span>
+                            <span id="secRrTxt">0%</span>
+                        </div>
+                        <div class="sector-mini-track">
+                            <div class="sector-mini-fill" id="secRrBar"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Card 4: Interactive Velocity, Gyro Horizon & E-SOS -->
+            <div class="glass-card dynamics-card">
+                <div class="card-header" style="margin-bottom:6px;">
+                    <div class="card-title">
+                        <i class="fa-solid fa-gauge-Simple-high"></i>
+                        <span>Flight Dynamics & E-SOS Rescue</span>
+                    </div>
+                    <div class="card-badge">6-AXIS IMU</div>
+                </div>
+
+                <div class="dynamics-grid">
+                    <!-- Velocity Interactive Bar -->
+                    <div class="gauge-widget">
+                        <div class="gauge-top">
+                            <span class="gauge-title">VELOCITY</span>
+                            <div>
+                                <span class="gauge-readout" id="speedReadout">52</span>
+                                <span class="gauge-unit">KM/H</span>
+                            </div>
+                        </div>
+                        <div class="bar-track" style="height:7px; margin: 4px 0;">
+                            <div class="bar-fill" id="speedBarFill" style="width: 43%;"></div>
+                        </div>
+                        <input type="range" min="0" max="130" value="52" class="interactive-slider" id="speedSlider" oninput="onSpeedSlider(this.value)">
+                    </div>
+
+                    <!-- Gyro Roll Angle Horizon -->
+                    <div class="gauge-widget">
+                        <div class="gauge-top">
+                            <span class="gauge-title">GYRO ROLL ANGLE</span>
+                            <div>
+                                <span class="gauge-readout" id="tiltReadout" style="color:var(--accent-cyan);">0°</span>
+                            </div>
+                        </div>
+                        <div class="horizon-bar-wrap">
+                            <div class="horizon-line" id="horizonLine"></div>
+                            <div class="horizon-center-mark"></div>
+                        </div>
+                        <input type="range" min="-55" max="55" value="0" class="interactive-slider" id="tiltSlider" oninput="onTiltSlider(this.value)">
+                    </div>
+                </div>
+
+                <div class="sos-strip">
+                    <button class="sos-trigger-btn" id="sosTriggerBtn" onclick="triggerSosSim()">
+                        <div class="sos-progress-overlay" id="sosProgressBar"></div>
+                        <i class="fa-solid fa-satellite-dish"></i>
+                        <span id="sosBtnText">SIMULATE CRASH TILT (>45° E-SOS)</span>
+                    </button>
+                    <button class="glass-pill-btn" onclick="cancelSosSim()" title="Reset Gyro">
+                        <i class="fa-solid fa-rotate-left"></i>
+                        <span>RESET</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- ==================== RIGHT WING: REAR 160° & SENTINEL BARS ==================== -->
+        <div class="col-stack">
+            <!-- Card 5: Rear 160° Blindspot Optics -->
+            <div class="glass-card cam-card">
+                <div class="card-header">
+                    <div class="card-title">
+                        <i class="fa-solid fa-bullseye"></i>
+                        <span>Rear Fisheye · 160° Blindspot</span>
+                    </div>
+                    <div class="card-badge">
+                        <span id="rearFpsVal">30.0</span> FPS
+                    </div>
+                </div>
+
+                <div class="cam-viewport">
+                    <img src="/stream/rear" id="rearStreamImg" alt="Rear Stream 160" onerror="reloadStream('rear')">
+                    <div class="cam-hud-overlay">
+                        <div class="cam-top-row">
+                            <div class="status-chip">
+                                <span class="status-dot" id="rearDot"></span>
+                                <span id="rearThreatText">BLINDSPOT CLEAR</span>
+                            </div>
+                            <div class="status-chip" style="font-family:var(--font-mono);">
+                                NO-LANE FAST
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="cam-footer-bar">
+                    <select class="sleek-select" id="rearSourceSelect" onchange="changeSource('rear', this.value)">
+                        <option value="1" selected>USB Camera 1 (外接 160° 魚眼鏡頭 · 全景後視)</option>
+                        <option value="2">USB Camera 2 (外接 120° 鏡頭 · 模型車視角)</option>
+                        <option value="0">USB Camera 0 (筆電紅外線 / 備用鏡頭)</option>
+                        <option value="sample_videos/crush_2.mp4">Simulation · Rear Blindspot Overtake (crush_2)</option>
+                        <option value="sample_videos/84ccd719-52bd-4cf9-b40d-d23ebc49c759.mp4">Simulation · Dense Scooter Weaving (84ccd719)</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- Card 6: 4-Stage Sentinel Engine Real-Time Graphic Bars -->
+            <div class="glass-card metrics-card">
+                <div class="card-header">
+                    <div class="card-title">
+                        <i class="fa-solid fa-shield-halved"></i>
+                        <span>4-Stage Sentinel · Real-Time</span>
+                    </div>
+                    <div class="card-badge" style="color:var(--alert-safe);" id="sentinelStatusBadge">LOCKED</div>
+                </div>
+
+                <div class="bar-group">
+                    <!-- Stage 1: Real-Time Active Tracked & Pedestrian Offload -->
+                    <div class="graphic-bar-item">
+                        <div class="bar-meta">
+                            <span class="bar-label"><i class="fa-solid fa-filter"></i> S1 · Tracked & Ped Offload</span>
+                            <span class="bar-value" id="pedOffloadVal">0 Tracked · 0 Offload</span>
+                        </div>
+                        <div class="bar-track">
+                            <div class="bar-fill" id="pedOffloadBar" style="width: 18%;"></div>
+                        </div>
+                    </div>
+
+                    <!-- Stage 2 & 3: Real-Time Closing Velocity & TTC -->
+                    <div class="graphic-bar-item">
+                        <div class="bar-meta">
+                            <span class="bar-label"><i class="fa-solid fa-wave-square"></i> S2/S3 · Closing Speed & TTC</span>
+                            <span class="bar-value" id="emaGateVal">0.0 m/s · TTC 9.9s</span>
+                        </div>
+                        <div class="segmented-bar" id="vrelSegBar">
+                            <div class="seg-block on-teal"></div><div class="seg-block on-teal"></div><div class="seg-block"></div>
+                            <div class="seg-block"></div><div class="seg-block"></div><div class="seg-block"></div>
+                            <div class="seg-block"></div><div class="seg-block"></div><div class="seg-block"></div>
+                            <div class="seg-block"></div><div class="seg-block"></div><div class="seg-block"></div>
+                        </div>
+                    </div>
+
+                    <!-- Stage 4: Schmitt Hysteresis State Machine -->
+                    <div class="graphic-bar-item">
+                        <div class="bar-meta">
+                            <span class="bar-label"><i class="fa-solid fa-layer-group"></i> S4 · Schmitt Trigger State</span>
+                            <span class="bar-value" id="schmittStateTxt">SAFE</span>
+                        </div>
+                        <div class="state-steps">
+                            <div class="state-step active-safe" id="stStepSafe">SAFE</div>
+                            <div class="state-step" id="stStepCaution">CAUTION</div>
+                            <div class="state-step" id="stStepWarning">WARNING</div>
+                            <div class="state-step" id="stStepCritical">CRITICAL</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- Emergency E-SOS Dispatch Modal -->
+    <div id="sosModal">
+        <div class="sos-modal-card">
+            <div style="font-size: 36px; color: var(--alert-critical); margin-bottom: 12px;">
+                <i class="fa-solid fa-satellite-dish"></i>
+            </div>
+            <h2 style="font-size: 18px; font-weight: 700; letter-spacing: 1px; color: #ffffff; margin-bottom: 8px;">
+                E-SOS AUTONOMOUS DISPATCHED
+            </h2>
+            <p style="font-size: 12px; color: #fda4af; line-height: 1.5; margin-bottom: 16px;">
+                Critical roll angle (&gt;45°) persisted for 15.0 seconds.<br>Emergency GPS telemetry transmitted via Cordova SMS.
+            </p>
+            <div style="background: rgba(0,0,0,0.45); border: 1px solid rgba(244, 63, 94, 0.35); border-radius: 10px; padding: 12px; font-family: var(--font-mono); font-size: 11px; color: #fecdd3; text-align: left; margin-bottom: 18px; line-height: 1.6;">
+                <div>RECIPIENT : 0912-345-678 (Emergency Contact)</div>
+                <div>GPS COORD : 25.0218° N, 121.4673° E</div>
+                <div>MAPS LINK : maps.google.com/?q=25.0218,121.4673</div>
+                <div>TIMESTAMP : <span id="sosTimeStr"></span></div>
+            </div>
+            <button class="glass-pill-btn active" style="width: 100%; justify-content: center; padding: 9px; background: rgba(244, 63, 94, 0.25); border-color: var(--alert-critical); color: #fff;" onclick="cancelSosSim()">
+                <i class="fa-solid fa-check"></i>
+                <span>ACKNOWLEDGE & RESET GYRO</span>
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // =============================================================
+        // Web Audio API Synthesizer
+        // =============================================================
+        let audioCtx = null;
+        let isAudioEnabled = true;
+        let lastPlayedSeq = 0;
+
+        function initAudio() {
+            if (!audioCtx) {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                audioCtx = new AudioContext();
+            }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+        }
+
+        function playTone(freq, duration, type = 'sine', repeat = 1, delay = 0.09) {
+            if (!isAudioEnabled) return;
+            initAudio();
+            for (let i = 0; i < repeat; i++) {
+                const start = audioCtx.currentTime + i * (duration + delay);
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, start);
+                gain.gain.setValueAtTime(0.20, start);
+                gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start(start);
+                osc.stop(start + duration);
+            }
+        }
+
+        function toggleAudio() {
+            isAudioEnabled = !isAudioEnabled;
+            const btn = document.getElementById('audioToggleBtn');
+            const icon = document.getElementById('audioIcon');
+            const txt = document.getElementById('audioText');
+            if (isAudioEnabled) {
+                btn.classList.add('active');
+                icon.className = 'fa-solid fa-volume-high';
+                txt.textContent = 'AUDIO ON';
+                playTone(720, 0.12);
+            } else {
+                btn.classList.remove('active');
+                icon.className = 'fa-solid fa-volume-xmark';
+                txt.textContent = 'MUTED';
+            }
+        }
+
+        function toggleFullScreen() {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen();
+            } else if (document.exitFullscreen) {
+                document.exitFullscreen();
+            }
+        }
+
+        // =============================================================
+        // Centerpiece SpaceX / Tesla 60FPS Smooth Spatial Radar Engine
+        // =============================================================
+        const radarCanvas = document.getElementById('radarCanvas');
+        const rCtx = radarCanvas.getContext('2d');
+        let sweepPhase = 0;
+        let pulsePhase = 0;
+        let lastFrameTime = performance.now();
+
+        // Persistent 60FPS interpolated states (eliminates stutter/stepping)
+        let smoothedTargets = {};
+        let smoothedSectors = { fl: 0, fc: 0, fr: 0, rl: 0, rc: 0, rr: 0 };
+        let smoothedTilt = 0;
+
+        function resizeRadarCanvas() {
+            const wrap = document.getElementById('radarStageWrap');
+            if (!wrap) return;
+            const rect = wrap.getBoundingClientRect();
+            const dpr = window.devicePixelRatio || 1;
+            radarCanvas.width = rect.width * dpr;
+            radarCanvas.height = rect.height * dpr;
+            rCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+        window.addEventListener('resize', resizeRadarCanvas);
+        setTimeout(resizeRadarCanvas, 60);
+
+        // Shortest-path angular interpolation (-180..180 wrap-safe)
+        function lerpAngleDeg(curr, target, factor) {
+            let diff = ((target - curr + 540) % 360) - 180;
+            return curr + diff * factor;
+        }
+
+        function drawSpatialRadar(telemetry, dt) {
+            const wrap = document.getElementById('radarStageWrap');
+            const w = wrap.clientWidth;
+            const h = wrap.clientHeight;
+            if (w === 0 || h === 0) return;
+
+            const cx = w * 0.5;
+            const cy = h * 0.5;
+            const maxR = Math.min(w, h) * 0.43;
+
+            rCtx.clearRect(0, 0, w, h);
+
+            // 1. Draw Front (120°) and Rear (160°) FOV Cones
+            const frontGrad = rCtx.createRadialGradient(cx, cy, 8, cx, cy, maxR);
+            frontGrad.addColorStop(0, 'rgba(56, 189, 248, 0.12)');
+            frontGrad.addColorStop(1, 'rgba(56, 189, 248, 0.01)');
+            rCtx.fillStyle = frontGrad;
+            rCtx.beginPath();
+            rCtx.moveTo(cx, cy);
+            rCtx.arc(cx, cy, maxR, (-90 - 75) * Math.PI / 180, (-90 + 75) * Math.PI / 180);
+            rCtx.closePath();
+            rCtx.fill();
+
+            const rearGrad = rCtx.createRadialGradient(cx, cy, 8, cx, cy, maxR);
+            rearGrad.addColorStop(0, 'rgba(45, 212, 191, 0.10)');
+            rearGrad.addColorStop(1, 'rgba(45, 212, 191, 0.01)');
+            rCtx.fillStyle = rearGrad;
+            rCtx.beginPath();
+            rCtx.moveTo(cx, cy);
+            rCtx.arc(cx, cy, maxR, (90 - 80) * Math.PI / 180, (90 + 80) * Math.PI / 180);
+            rCtx.closePath();
+            rCtx.fill();
+
+            // 2. Smooth 60FPS Interpolated Directional Sector Warning Arcs
+            const rawSec = (telemetry && telemetry.sectors) ? telemetry.sectors : { fl:0, fc:0, fr:0, rl:0, rc:0, rr:0 };
+            const secLerp = 1.0 - Math.exp(-7.5 * dt);
+            ['fl', 'fc', 'fr', 'rl', 'rc', 'rr'].forEach(k => {
+                smoothedSectors[k] += ((rawSec[k] || 0) - smoothedSectors[k]) * secLerp;
+            });
+
+            drawSectorArc(cx, cy, maxR + 6, -165, -110, smoothedSectors.fl);
+            drawSectorArc(cx, cy, maxR + 6, -110, -70,  smoothedSectors.fc);
+            drawSectorArc(cx, cy, maxR + 6, -70,  -15,  smoothedSectors.fr);
+            drawSectorArc(cx, cy, maxR + 6, 15,   70,   smoothedSectors.rr);
+            drawSectorArc(cx, cy, maxR + 6, 70,   110,  smoothedSectors.rc);
+            drawSectorArc(cx, cy, maxR + 6, 110,  165,  smoothedSectors.rl);
+
+            // 3. Concentric Range Rings (3m, 6m, 10m)
+            const rings = [
+                { r: maxR * 0.33, label: '3m' },
+                { r: maxR * 0.66, label: '6m' },
+                { r: maxR * 1.00, label: '10m' }
+            ];
+            rings.forEach(ring => {
+                rCtx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+                rCtx.lineWidth = 1;
+                rCtx.beginPath();
+                rCtx.arc(cx, cy, ring.r, 0, Math.PI * 2);
+                rCtx.stroke();
+
+                rCtx.fillStyle = 'rgba(148, 163, 184, 0.42)';
+                rCtx.font = '9px "Fira Code"';
+                rCtx.fillText(ring.label, cx + 5, cy - ring.r + 10);
+            });
+
+            // 4. Precision Azimuth Crosshairs & Degree Ticks
+            rCtx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+            rCtx.beginPath();
+            rCtx.moveTo(cx - maxR, cy); rCtx.lineTo(cx + maxR, cy);
+            rCtx.moveTo(cx, cy - maxR); rCtx.lineTo(cx, cy + maxR);
+            rCtx.stroke();
+
+            for (let deg = 0; deg < 360; deg += 15) {
+                const rad = deg * Math.PI / 180;
+                const inner = (deg % 45 === 0) ? maxR - 6 : maxR - 3;
+                rCtx.strokeStyle = (deg % 45 === 0) ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.08)';
+                rCtx.beginPath();
+                rCtx.moveTo(cx + Math.cos(rad) * inner, cy + Math.sin(rad) * inner);
+                rCtx.lineTo(cx + Math.cos(rad) * maxR, cy + Math.sin(rad) * maxR);
+                rCtx.stroke();
+            }
+
+            // 5. Rotating Radar Sweep Beam (Time-based smooth angular velocity)
+            sweepPhase = (sweepPhase + dt * 1.55) % (Math.PI * 2);
+            const beamGrad = rCtx.createConicGradient(sweepPhase, cx, cy);
+            beamGrad.addColorStop(0, 'rgba(56, 189, 248, 0.16)');
+            beamGrad.addColorStop(0.14, 'rgba(56, 189, 248, 0.0)');
+            beamGrad.addColorStop(1, 'rgba(56, 189, 248, 0.0)');
+            rCtx.fillStyle = beamGrad;
+            rCtx.beginPath();
+            rCtx.arc(cx, cy, maxR, 0, Math.PI * 2);
+            rCtx.fill();
+
+            // 6. Center Ego-Motorcycle Silhouette (Smoothly Rotates with Gyro Roll Angle)
+            const targetTilt = (telemetry && telemetry.sim) ? telemetry.sim.tilt : 0;
+            smoothedTilt += (targetTilt - smoothedTilt) * (1.0 - Math.exp(-10.0 * dt));
+
+            rCtx.save();
+            rCtx.translate(cx, cy);
+            rCtx.rotate((smoothedTilt * 0.6) * Math.PI / 180);
+
+            rCtx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+            rCtx.lineWidth = 1.5;
+            rCtx.beginPath();
+            rCtx.ellipse(0, 0, 12, 20, 0, 0, Math.PI * 2);
+            rCtx.stroke();
+
+            rCtx.fillStyle = '#38bdf8';
+            rCtx.beginPath();
+            rCtx.roundRect(-4.5, -13, 9, 26, 4);
+            rCtx.fill();
+
+            rCtx.strokeStyle = '#ffffff';
+            rCtx.lineWidth = 1.8;
+            rCtx.beginPath();
+            rCtx.moveTo(-4, -6); rCtx.lineTo(0, -11); rCtx.lineTo(4, -6);
+            rCtx.stroke();
+            rCtx.restore();
+
+            // 7. Render Active Targets with Continuous 60FPS Damping, Fade-In/Out & Motion Trails
+            pulsePhase = (pulsePhase + dt * 1.15) % 1.0;
+            const rawPoints = (telemetry && telemetry.radar_points) ? telemetry.radar_points : [];
+            const activeIds = new Set();
+
+            rawPoints.forEach(pt => {
+                activeIds.add(pt.id);
+                if (!smoothedTargets[pt.id]) {
+                    smoothedTargets[pt.id] = {
+                        angle: pt.angle,
+                        targetAngle: pt.angle,
+                        dist: pt.dist,
+                        targetDist: pt.dist,
+                        alpha: 0.15,
+                        trail: [],
+                        data: pt
+                    };
+                } else {
+                    smoothedTargets[pt.id].targetAngle = pt.angle;
+                    smoothedTargets[pt.id].targetDist = pt.dist;
+                    smoothedTargets[pt.id].data = pt;
+                }
+            });
+
+            const posLerp = 1.0 - Math.exp(-9.5 * dt);
+            const distLerp = 1.0 - Math.exp(-8.0 * dt);
+
+            Object.keys(smoothedTargets).forEach(id => {
+                const st = smoothedTargets[id];
+                if (activeIds.has(id)) {
+                    // Smoothly fade in
+                    st.alpha = Math.min(1.0, st.alpha + dt * 5.5);
+                } else {
+                    // Smoothly fade out over ~420ms instead of abrupt deletion
+                    st.alpha -= dt * 2.4;
+                    if (st.alpha <= 0.02) {
+                        delete smoothedTargets[id];
+                        return;
+                    }
+                }
+
+                // Continuous 60FPS exponential interpolation
+                st.angle = lerpAngleDeg(st.angle, st.targetAngle, posLerp);
+                st.dist += (st.targetDist - st.dist) * distLerp;
+
+                const pt = st.data;
+                const rad = (st.angle - 90) * (Math.PI / 180);
+                const clampedDist = Math.max(0.8, Math.min(10.5, st.dist));
+                const rDist = (clampedDist / 10.5) * maxR;
+
+                const tx = cx + Math.cos(rad) * rDist;
+                const ty = cy + Math.sin(rad) * rDist;
+
+                // Record smooth trajectory trail
+                st.trail.push({ x: tx, y: ty });
+                if (st.trail.length > 14) st.trail.shift();
+
+                let col = '#10b981';
+                if (pt.level === 'CAUTION') col = '#facc15';
+                if (pt.level === 'WARNING') col = '#fb923c';
+                if (pt.level === 'CRITICAL') col = '#f43f5e';
+
+                rCtx.save();
+                rCtx.globalAlpha = st.alpha;
+
+                // Draw smooth fading motion trail
+                if (st.trail.length > 2) {
+                    for (let i = 1; i < st.trail.length; i++) {
+                        const segAlpha = (i / st.trail.length) * 0.42 * st.alpha;
+                        rCtx.strokeStyle = col;
+                        rCtx.globalAlpha = segAlpha;
+                        rCtx.lineWidth = (i / st.trail.length) * 3.5;
+                        rCtx.beginPath();
+                        rCtx.moveTo(st.trail[i - 1].x, st.trail[i - 1].y);
+                        rCtx.lineTo(st.trail[i].x, st.trail[i].y);
+                        rCtx.stroke();
+                    }
+                    rCtx.globalAlpha = st.alpha;
+                }
+
+                // Vector Tether Line from Ego to Target
+                const lineGrad = rCtx.createLinearGradient(cx, cy, tx, ty);
+                lineGrad.addColorStop(0, 'rgba(255,255,255,0.03)');
+                lineGrad.addColorStop(1, col);
+                rCtx.strokeStyle = lineGrad;
+                rCtx.lineWidth = (pt.level === 'CRITICAL') ? 2.2 : 1.2;
+                rCtx.setLineDash([3, 3]);
+                rCtx.beginPath();
+                rCtx.moveTo(cx, cy);
+                rCtx.lineTo(tx, ty);
+                rCtx.stroke();
+                rCtx.setLineDash([]);
+
+                // Expanding Sonar Pulse Ring around Target
+                const pulseR = 6 + pulsePhase * 15;
+                rCtx.strokeStyle = col;
+                rCtx.globalAlpha = (1.0 - pulsePhase) * st.alpha;
+                rCtx.lineWidth = 1.5;
+                rCtx.beginPath();
+                rCtx.arc(tx, ty, pulseR, 0, Math.PI * 2);
+                rCtx.stroke();
+                rCtx.globalAlpha = st.alpha;
+
+                // Target Core Node
+                rCtx.fillStyle = col;
+                rCtx.shadowColor = col;
+                rCtx.shadowBlur = 12;
+                rCtx.beginPath();
+                rCtx.arc(tx, ty, 5.8, 0, Math.PI * 2);
+                rCtx.fill();
+                rCtx.shadowBlur = 0;
+
+                // Inner white core
+                rCtx.fillStyle = '#ffffff';
+                rCtx.beginPath();
+                rCtx.arc(tx, ty, 2.2, 0, Math.PI * 2);
+                rCtx.fill();
+
+                // Sleek Floating Telemetry Tag next to Target
+                const tagTxt = `${pt.cls.toUpperCase()} ${st.dist.toFixed(1)}m`;
+                rCtx.font = '600 9.5px "Fira Code"';
+                const tw = rCtx.measureText(tagTxt).width;
+                const tagX = (tx > cx) ? tx + 10 : tx - tw - 18;
+                const tagY = ty - 8;
+
+                rCtx.fillStyle = 'rgba(8, 13, 24, 0.86)';
+                rCtx.strokeStyle = col;
+                rCtx.lineWidth = 1;
+                rCtx.beginPath();
+                rCtx.roundRect(tagX, tagY, tw + 10, 17, 4);
+                rCtx.fill();
+                rCtx.stroke();
+
+                rCtx.fillStyle = '#f8fafc';
+                rCtx.fillText(tagTxt, tagX + 5, tagY + 12);
+                rCtx.restore();
+            });
+        }
+
+        function drawSectorArc(cx, cy, radius, startDeg, endDeg, intensity) {
+            if (!intensity || intensity <= 0.04) return;
+            let r = 45, g = 212, b = 191;
+            if (intensity >= 0.90) { r = 244; g = 63; b = 94; }
+            else if (intensity >= 0.70) { r = 251; g = 146; b = 60; }
+            else if (intensity >= 0.45) { r = 250; g = 204; b = 21; }
+
+            const alpha = Math.min(0.95, 0.25 + intensity * 0.72);
+            const col = `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(2)})`;
+
+            rCtx.save();
+            rCtx.strokeStyle = col;
+            rCtx.lineWidth = 3.5 + intensity * 2.0;
+            rCtx.shadowColor = col;
+            rCtx.shadowBlur = 8 + intensity * 8;
+            rCtx.beginPath();
+            rCtx.arc(cx, cy, radius, startDeg * Math.PI / 180, endDeg * Math.PI / 180);
+            rCtx.stroke();
+            rCtx.restore();
+        }
+
+        // =============================================================
+        // High-Frequency Real-Time Telemetry Loop (Non-overlapping)
+        // =============================================================
+        let lastTelemetry = null;
+        let isPolling = false;
+
+        async function pollTelemetry() {
+            if (isPolling) return;
+            isPolling = true;
+            try {
+                const res = await fetch('/api/telemetry');
+                if (!res.ok) return;
+                const data = await res.json();
+                lastTelemetry = data;
+
+                // 1. Update Camera Real-Time Rolling FPS & Threat Chips
+                document.getElementById('frontFpsVal').textContent = data.front.fps.toFixed(1);
+                document.getElementById('rearFpsVal').textContent = data.rear.fps.toFixed(1);
+                updateCamChip('frontDot', 'frontThreatText', data.front.threat, 'FRONT');
+                updateCamChip('rearDot', 'rearThreatText', data.rear.threat, 'BLINDSPOT');
+
+                // 2. Update Real-Time Neural Pipeline Graphic Bars (100% Live Measured)
+                const fYoloMs = data.front.yolo_ms || 0.0;
+                document.getElementById('yoloMsVal').textContent = `${fYoloMs.toFixed(1)} ms`;
+                const fYoloPct = Math.min(100, Math.max(15, (fYoloMs / 28.0) * 100));
+                document.getElementById('yoloMsBar').style.width = `${fYoloPct}%`;
+
+                const rYoloMs = data.rear.yolo_ms || 0.0;
+                document.getElementById('rearYoloMsVal').textContent = `${rYoloMs.toFixed(1)} ms`;
+                updateSegmentedBar('rearYoloSegBar', Math.round(Math.min(12, Math.max(2, (rYoloMs / 32.0) * 12))), 'on');
+
+                const avgE2e = ((data.front.latency || 0) + (data.rear.latency || 0)) * 0.5;
+                const peakConf = Math.max(data.front.mean_conf || 0, data.rear.mean_conf || 0);
+                document.getElementById('e2eLatVal').textContent = `${avgE2e.toFixed(1)} ms`;
+                document.getElementById('e2eLatBar').style.width = `${Math.min(100, Math.max(18, (avgE2e / 40.0) * 100))}%`;
+                
+                const activeModStr = (data.active_model || 'ensemble').toUpperCase();
+                const confValStr = Math.round((data.conf_thresh || 0.16) * 100);
+                document.getElementById('meanConfBadge').textContent = `${activeModStr} · ${confValStr}%`;
+
+                // Sync header selectors if changed remotely
+                if (data.active_model && document.getElementById('modelChoiceSelect')) {
+                    if (document.getElementById('modelChoiceSelect').value !== data.active_model) {
+                        document.getElementById('modelChoiceSelect').value = data.active_model;
+                    }
+                }
+                if (data.conf_thresh && document.getElementById('confChoiceSelect')) {
+                    const cfStr = data.conf_thresh.toFixed(2);
+                    if (document.getElementById('confChoiceSelect').value !== cfStr) {
+                        for (let opt of document.getElementById('confChoiceSelect').options) {
+                            if (parseFloat(opt.value).toFixed(2) === cfStr) {
+                                document.getElementById('confChoiceSelect').value = opt.value;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (data.front && data.front.source !== undefined && document.getElementById('frontSourceSelect')) {
+                    const fSel = document.getElementById('frontSourceSelect');
+                    if (fSel.value !== String(data.front.source)) {
+                        fSel.value = String(data.front.source);
+                    }
+                }
+                if (data.rear && data.rear.source !== undefined && document.getElementById('rearSourceSelect')) {
+                    const rSel = document.getElementById('rearSourceSelect');
+                    if (rSel.value !== String(data.rear.source)) {
+                        rSel.value = String(data.rear.source);
+                    }
+                }
+
+                // 3. Update Radar Target Counter & Sector Bars
+                const totalTgt = data.radar_points.length;
+                document.getElementById('radarTargetBadge').textContent = `${totalTgt} ACTIVE TARGET${totalTgt === 1 ? '' : 'S'}`;
+
+                updateSectorMiniBar('secFlBar', 'secFlTxt', smoothedSectors.fl);
+                updateSectorMiniBar('secFrBar', 'secFrTxt', smoothedSectors.fr);
+                updateSectorMiniBar('secRlBar', 'secRlTxt', smoothedSectors.rl);
+                updateSectorMiniBar('secRrBar', 'secRrTxt', smoothedSectors.rr);
+
+                // 4. Update Sentinel 4-Stage Real-Time Graphic Bars
+                const pedCount = (data.front.ped_offloaded || 0) + (data.rear.ped_offloaded || 0);
+                document.getElementById('pedOffloadVal').textContent = `${totalTgt} Tracked · ${pedCount} Offload`;
+                document.getElementById('pedOffloadBar').style.width = `${Math.min(100, 18 + totalTgt * 18 + pedCount * 10)}%`;
+
+                const maxVrel = (data.kinematics && data.kinematics.max_vrel) ? data.kinematics.max_vrel : 0.0;
+                const minTtc = (data.kinematics && data.kinematics.min_ttc) ? data.kinematics.min_ttc : 9.9;
+                document.getElementById('emaGateVal').textContent = `${maxVrel.toFixed(1)} m/s · TTC ${minTtc.toFixed(1)}s`;
+                const activeSegs = Math.min(12, Math.max(2, Math.round(2 + (maxVrel / 6.0) * 10)));
+                updateSegmentedBar('vrelSegBar', activeSegs, 'on-teal');
+
+                // Schmitt 4-Step State Indicator
+                const topThreat = getHigherThreat(data.front.threat, data.rear.threat);
+                updateSchmittSteps(topThreat);
+
+                // 5. Update Flight Dynamics (Speed & Gyro Roll)
+                const spd = data.sim.speed;
+                document.getElementById('speedReadout').textContent = spd;
+                document.getElementById('speedBarFill').style.width = `${Math.min(100, (spd / 130) * 100)}%`;
+
+                const tilt = data.sim.tilt;
+                const tiltEl = document.getElementById('tiltReadout');
+                tiltEl.textContent = `${tilt > 0 ? '+' : ''}${tilt}°`;
+                const hLine = document.getElementById('horizonLine');
+                hLine.style.transform = `rotate(${tilt * 1.15}deg)`;
+                if (Math.abs(tilt) > 45) {
+                    tiltEl.style.color = 'var(--alert-critical)';
+                    hLine.style.background = 'linear-gradient(90deg, transparent, var(--alert-critical), transparent)';
+                } else if (Math.abs(tilt) > 25) {
+                    tiltEl.style.color = 'var(--alert-warning)';
+                    hLine.style.background = 'linear-gradient(90deg, transparent, var(--alert-warning), transparent)';
+                } else {
+                    tiltEl.style.color = 'var(--accent-cyan)';
+                    hLine.style.background = 'linear-gradient(90deg, transparent, var(--accent-cyan), transparent)';
+                }
+
+                // 6. Update Edge Lighting & Center Ambient Orb
+                updateEdgeLighting(data.edge_lighting, topThreat);
+
+                // 7. Handle Audio Synthesizer
+                if (data.sound && data.sound.seq !== lastPlayedSeq) {
+                    lastPlayedSeq = data.sound.seq;
+                    if (data.sound.type === 'critical') {
+                        playTone(920, 0.11, 'sawtooth', 2, 0.07);
+                    } else if (data.sound.type === 'warning') {
+                        playTone(640, 0.16, 'sine', 1);
+                    } else if (data.sound.type === 'sos') {
+                        playTone(480, 0.15, 'square', 1);
+                    }
+                }
+
+                // 8. Handle E-SOS Progress Bar & Modal
+                const sosBtnTxt = document.getElementById('sosBtnText');
+                const sosProg = document.getElementById('sosProgressBar');
+                if (data.sim.sos_triggered) {
+                    const cd = data.sim.sos_countdown;
+                    const pct = ((15.0 - cd) / 15.0) * 100;
+                    sosProg.style.width = `${pct}%`;
+                    sosBtnTxt.textContent = `E-SOS COUNTDOWN · ${cd.toFixed(1)}s`;
+                    if (cd <= 0.0) {
+                        openSosModal();
+                    }
+                } else {
+                    sosProg.style.width = '0%';
+                    sosBtnTxt.textContent = 'SIMULATE CRASH TILT (>45° E-SOS)';
+                }
+
+            } catch (e) {
+                // Ignore transient fetch errors
+            } finally {
+                isPolling = false;
+            }
+        }
+
+        function updateSegmentedBar(containerId, activeCount, activeClass) {
+            const container = document.getElementById(containerId);
+            if (!container) return;
+            const blocks = container.children;
+            for (let i = 0; i < blocks.length; i++) {
+                if (i < activeCount) {
+                    blocks[i].className = `seg-block ${activeClass}`;
+                } else {
+                    blocks[i].className = 'seg-block';
+                }
+            }
+        }
+
+        function updateCamChip(dotId, txtId, threat, prefix) {
+            const dot = document.getElementById(dotId);
+            const txt = document.getElementById(txtId);
+            let col = 'var(--alert-safe)';
+            if (threat === 'CAUTION') col = 'var(--alert-caution)';
+            if (threat === 'WARNING') col = 'var(--alert-warning)';
+            if (threat === 'CRITICAL') col = 'var(--alert-critical)';
+            dot.style.background = col;
+            dot.style.boxShadow = `0 0 8px ${col}`;
+            txt.textContent = `${prefix} · ${threat}`;
+        }
+
+        function updateSectorMiniBar(barId, txtId, val) {
+            const pct = Math.round((val || 0) * 100);
+            const bar = document.getElementById(barId);
+            const txt = document.getElementById(txtId);
+            txt.textContent = `${pct}%`;
+            bar.style.width = `${Math.max(12, pct)}%`;
+            if (pct >= 90) bar.style.background = 'var(--alert-critical)';
+            else if (pct >= 70) bar.style.background = 'var(--alert-warning)';
+            else if (pct >= 45) bar.style.background = 'var(--alert-caution)';
+            else bar.style.background = 'var(--accent-teal)';
+        }
+
+        function getHigherThreat(t1, t2) {
+            const ranks = { SAFE: 0, CAUTION: 1, WARNING: 2, CRITICAL: 3 };
+            return (ranks[t1] >= ranks[t2]) ? t1 : t2;
+        }
+
+        function updateSchmittSteps(threat) {
+            document.getElementById('schmittStateTxt').textContent = threat;
+            const sSafe = document.getElementById('stStepSafe');
+            const sCaut = document.getElementById('stStepCaution');
+            const sWarn = document.getElementById('stStepWarning');
+            const sCrit = document.getElementById('stStepCritical');
+            sSafe.className = 'state-step';
+            sCaut.className = 'state-step';
+            sWarn.className = 'state-step';
+            sCrit.className = 'state-step';
+
+            if (threat === 'CRITICAL') sCrit.classList.add('active-critical');
+            else if (threat === 'WARNING') sWarn.classList.add('active-warning');
+            else if (threat === 'CAUTION') sCaut.classList.add('active-caution');
+            else sSafe.classList.add('active-safe');
+        }
+
+        function updateEdgeLighting(edge, topThreat) {
+            const elLeft = document.getElementById('edgeLeft');
+            const elRight = document.getElementById('edgeRight');
+            const elBottom = document.getElementById('edgeBottom');
+            const centerOrb = document.getElementById('ambientCenterOrb');
+
+            elLeft.className = 'edge-aura edge-left';
+            if (edge.left === 'red') elLeft.classList.add('pulse-red');
+            else if (edge.left === 'amber') elLeft.classList.add('pulse-amber');
+
+            elRight.className = 'edge-aura edge-right';
+            if (edge.right === 'red') elRight.classList.add('pulse-red');
+            else if (edge.right === 'amber') elRight.classList.add('pulse-amber');
+
+            elBottom.className = 'edge-aura edge-bottom';
+            if (edge.rear === 'red') elBottom.classList.add('pulse-red');
+            else if (edge.rear === 'amber') elBottom.classList.add('pulse-amber');
+
+            if (topThreat === 'CRITICAL') {
+                centerOrb.style.background = 'radial-gradient(circle, rgba(244, 63, 94, 0.22), transparent 70%)';
+            } else if (topThreat === 'WARNING') {
+                centerOrb.style.background = 'radial-gradient(circle, rgba(251, 146, 60, 0.18), transparent 70%)';
+            } else {
+                centerOrb.style.background = 'radial-gradient(circle, rgba(56, 189, 248, 0.12), transparent 70%)';
+            }
+        }
+
+        // =============================================================
+        // Interactive Control Handlers
+        // =============================================================
+        function changeModel(val) {
+            fetch('/api/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'set_model', model: val })
+            });
+            playTone(660, 0.08);
+        }
+
+        function changeConfidence(val) {
+            fetch('/api/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'set_conf', conf: parseFloat(val) })
+            });
+            playTone(740, 0.08);
+        }
+
+        function reloadStream(cam) {
+            setTimeout(() => {
+                const img = document.getElementById(cam + 'StreamImg');
+                if (img) {
+                    img.src = '/stream/' + cam + '?t=' + Date.now();
+                }
+            }, 400);
+        }
+
+        function refreshStreams() {
+            setTimeout(() => {
+                reloadStream('front');
+                reloadStream('rear');
+            }, 300);
+        }
+
+        function changeSource(cam, source) {
+            fetch('/api/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'set_source', cam: cam, source: source })
+            }).then(() => refreshStreams());
+            playTone(620, 0.07);
+        }
+
+        function swapCameras() {
+            fetch('/api/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'swap_cameras' })
+            }).then(() => refreshStreams());
+            playTone(700, 0.09);
+        }
+
+        function onSpeedSlider(val) {
+            document.getElementById('speedReadout').textContent = val;
+            document.getElementById('speedBarFill').style.width = `${Math.min(100, (val / 130) * 100)}%`;
+            fetch('/api/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'set_speed', value: parseInt(val) })
+            });
+        }
+
+        function onTiltSlider(val) {
+            fetch('/api/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'set_tilt', value: parseInt(val) })
+            });
+        }
+
+        function triggerSosSim() {
+            document.getElementById('tiltSlider').value = 48;
+            playTone(840, 0.18, 'sawtooth');
+            fetch('/api/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'trigger_sos' })
+            });
+        }
+
+        function cancelSosSim() {
+            document.getElementById('tiltSlider').value = 0;
+            document.getElementById('sosModal').style.display = 'none';
+            fetch('/api/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'cancel_sos' })
+            });
+        }
+
+        function openSosModal() {
+            const modal = document.getElementById('sosModal');
+            if (modal.style.display !== 'flex') {
+                document.getElementById('sosTimeStr').textContent = new Date().toLocaleTimeString();
+                modal.style.display = 'flex';
+                playTone(880, 0.25, 'sawtooth', 3, 0.1);
+            }
+        }
+
+        // High-rate 16.6Hz Telemetry Polling & 60FPS Delta-Time Radar Loop
+        setInterval(pollTelemetry, 60);
+
+        function renderLoop(now) {
+            const dt = Math.min(0.08, Math.max(0.004, (now - lastFrameTime) / 1000.0));
+            lastFrameTime = now;
+            drawSpatialRadar(lastTelemetry, dt);
+            requestAnimationFrame(renderLoop);
+        }
+        requestAnimationFrame(renderLoop);
+    </script>
+</body>
+</html>
