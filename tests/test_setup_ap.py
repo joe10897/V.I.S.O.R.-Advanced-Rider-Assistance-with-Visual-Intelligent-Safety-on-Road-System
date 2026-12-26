@@ -11,7 +11,7 @@ class TestSetupAP(unittest.TestCase):
         
         with open("scripts/setup_ap.sh", "r") as f:
             content = f.read()
-            self.assertIn("VISOR_Net", content, "SSID should be VISOR_Net")
+            self.assertIn("VISOR_System", content, "SSID should be VISOR_System")
             self.assertIn("192.168.4.1/24", content, "IP should be 192.168.4.1/24")
             self.assertIn("nmcli", content, "Should use nmcli for configuration")
 
